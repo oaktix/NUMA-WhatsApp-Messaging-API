@@ -1,0 +1,6 @@
+# Settings for local development with the Supabase CLI. Hosted projects are set up in the dashboard.
+project_id = "numa"
+
+[auth]
+# Numa has no public sign-up. Create users yourself, then make them admins (see README).
+enable_signup = false

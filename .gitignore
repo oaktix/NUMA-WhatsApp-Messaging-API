@@ -1,0 +1,33 @@
+node_modules/
+.next/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Secrets and local data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+
+# Local tools
+.vercel/
+supabase/.temp/
+supabase/.branches/
+skills/
+.claude/
+.agents/
+.opencode/
+.cursor/
+.codex/
+.gemini/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

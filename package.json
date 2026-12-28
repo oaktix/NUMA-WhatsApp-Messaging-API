@@ -1,0 +1,21 @@
+{
+  "name": "numa",
+  "version": "1.0.0",
+  "license": "MIT",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "build:packages": "pnpm --filter \"./packages/*\" build",
+    "build:wordpress": "node scripts/build-wordpress-zip.mjs",
+    "dev:dashboard": "pnpm build:packages && pnpm --filter @numa/dashboard dev",
+    "dev:worker": "pnpm build:packages && pnpm --filter @numa/worker dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm build:packages && pnpm -r typecheck",
+    "test": "pnpm build:packages && pnpm -r test",
+    "check:private-data": "node scripts/check-private-data.mjs",
+    "check:wordpress": "node scripts/build-wordpress-zip.mjs --check"
+  },
+  "engines": {
+    "node": ">=22.2"
+  }
+}
