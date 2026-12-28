@@ -138,6 +138,17 @@ export class EventListener {
         }
       }
 
+      // Same shape as locations and contacts sent through the API
+      const contacts = msg.contacts?.map((c) => ({
+        name: c.name,
+        phone_number: c.phoneNumber ?? null,
+      }));
+      const shared = {
+        ...(msg.location ? { location: msg.location } : {}),
+        ...(contacts?.length ? { contact: contacts[0] } : {}),
+        ...(contacts && contacts.length > 1 ? { contacts } : {}),
+      };
+
       const direction = isFromMe ? 'outbound' : 'inbound';
       const status = isFromMe ? 'sent' : 'delivered';
 
@@ -156,6 +167,7 @@ export class EventListener {
             participantName: msg.participantName ?? null,
             ...(msg.participantJid ? { participantJid: msg.participantJid } : {}),
             ...(mediaMeta ? { media: mediaMeta } : {}),
+            ...shared,
           },
           status,
           external_message_id: msg.externalMessageId || null,
@@ -208,6 +220,7 @@ export class EventListener {
         message_type: msg.messageType,
         text: msg.text ?? null,
         ...(mediaMeta ? { media: mediaMeta } : {}),
+        ...shared,
       });
     });
   }

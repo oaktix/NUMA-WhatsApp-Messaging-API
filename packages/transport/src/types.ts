@@ -42,6 +42,9 @@ export interface IncomingMessageEvent {
     fileSize?: number;
     buffer: Buffer;
   };
+  location?: LocationPayload;
+  /** People shared as contact cards. A card can be missing a phone number. */
+  contacts?: Array<{ name: string; phoneNumber?: string }>;
   receivedAt: string;
   raw?: unknown;
 }

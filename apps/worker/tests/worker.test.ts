@@ -128,6 +128,25 @@ describe('message webhooks', () => {
     assert.equal(group.deliveries[0].data.to, GROUP);
   });
 
+  it('saves and sends the details of locations and contacts', async () => {
+    const location = { latitude: 6.5, longitude: 3.4 };
+    const place = await deliver({ messageType: 'location', location });
+    assert.deepEqual(place.deliveries[0].data.location, location);
+    assert.equal(place.inserted.messages[0].message_type, 'location');
+    assert.deepEqual((place.inserted.messages[0].content as Row).location, location);
+
+    const people = await deliver({
+      messageType: 'contact',
+      contacts: [{ name: 'Ada', phoneNumber: '+12025550188' }, { name: 'Cy' }],
+    });
+    const { data } = people.deliveries[0];
+    assert.deepEqual(data.contact, { name: 'Ada', phone_number: '+12025550188' });
+    assert.deepEqual(data.contacts, [
+      { name: 'Ada', phone_number: '+12025550188' },
+      { name: 'Cy', phone_number: null },
+    ]);
+  });
+
   it('only reaches apps with an active key for the sender', async () => {
     const { deliveries } = await deliver({}, [
       { application_id: 'app-1', sender_ids: [LINE] },

@@ -43,7 +43,7 @@ export const openApiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'NUMA WhatsApp Messaging API',
-    version: '1.1.0',
+    version: '1.1.1',
     description: 'Send and receive WhatsApp messages from your own number.',
   },
   servers: [{ url: '/api/v1' }],

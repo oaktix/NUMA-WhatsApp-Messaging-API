@@ -2,6 +2,17 @@
 
 All notable changes to Numa are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
+## 1.1.1 - 2026-12-28
+
+### Fixed
+
+- Locations and contacts now show their details in the dashboard, with a map link or phone number
+- Received locations and contacts keep their details, which are also included in webhooks and the API. Messages received before this version only have a label.
+
+### Changed
+
+- Webhooks for received locations and contacts now have `message_type` set to `location` or `contact`, instead of `text`
+
 ## 1.1.0 - 2026-12-28
 
 Before deploying this version, run the two new files in `supabase/migrations`, in order of file name.

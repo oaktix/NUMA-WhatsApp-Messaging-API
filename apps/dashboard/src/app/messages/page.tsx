@@ -35,6 +35,7 @@ import {
   MessageTools,
   type DetailsPayload,
 } from '@/components/MessageTools';
+import { hasSharedDetails, SharedDetails, type SharedContent } from '@/components/SharedDetails';
 import { EmptyState, ErrorState, SkeletonTable } from '@/components/States';
 import {
   createSupabaseBrowserClient,
@@ -59,6 +60,9 @@ interface MessageRow {
   content: {
     text?: string;
     reply_to?: { message_id: string; text: string };
+    location?: SharedContent['location'];
+    contact?: SharedContent['contact'];
+    contacts?: SharedContent['contacts'];
     chatName?: string;
     phoneNumber?: string;
     participantName?: string;
@@ -358,6 +362,8 @@ export default function MessagesPage() {
       status: 'queued',
       content: {
         text: media ? media.caption ?? text : text || (extra.type ? `[${extra.type}]` : ''),
+        ...('location' in extra ? { location: extra.location } : {}),
+        ...('contact' in extra ? { contact: extra.contact } : {}),
         ...(media
           ? {
               mediaType: media.type,
@@ -987,31 +993,7 @@ export default function MessagesPage() {
                                 );
                               }
 
-                              if (mediaType === 'location') {
-                                return (
-                                  <div style={{ fontSize: 13, color: 'var(--ink)' }}>
-                                    📍 Location
-                                    {caption && (
-                                      <div style={{ fontSize: 12, color: 'var(--mute)', marginTop: 2 }}>
-                                        {caption}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              }
-
-                              if (mediaType === 'contact') {
-                                return (
-                                  <div style={{ fontSize: 13, color: 'var(--ink)' }}>
-                                    👤 Contact
-                                    {caption && (
-                                      <div style={{ fontSize: 12, color: 'var(--mute)', marginTop: 2 }}>
-                                        {caption}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              }
+                              if (hasSharedDetails(content)) return <SharedDetails content={content} />;
 
                               return (
                                 <div style={{ fontSize: 14, color: 'var(--ink)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>

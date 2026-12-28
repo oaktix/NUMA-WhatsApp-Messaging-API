@@ -16,6 +16,7 @@ import type {
   ConnectionUpdateHandler,
   ContactPayload,
   GroupSummary,
+  IncomingMessageEvent,
   IncomingMessageHandler,
   LocationPayload,
   MediaPayload,
@@ -123,6 +124,41 @@ function unwrapMessageContent(
   return current;
 }
 
+/** Reads the first phone number from a contact card. */
+function phoneFromVCard(vcard: string): string | undefined {
+  const match = vcard.match(/^(?:[\w-]+\.)?TEL([^:\r\n]*):([^\r\n]+)/im);
+  if (!match) return undefined;
+  // waid is the number's WhatsApp ID, always with the country code
+  const waid = match[1].match(/waid=(\d+)/i)?.[1];
+  return waid ? `+${waid}` : match[2].trim();
+}
+
+function extractSharedDetails(
+  msg: WAMessage,
+): Pick<IncomingMessageEvent, 'location' | 'contacts'> {
+  const m = unwrapMessageContent(msg.message);
+  const place = m?.locationMessage ?? m?.liveLocationMessage;
+  if (typeof place?.degreesLatitude === 'number' && typeof place.degreesLongitude === 'number') {
+    const { name, address } = m?.locationMessage ?? {};
+    return {
+      location: {
+        latitude: place.degreesLatitude,
+        longitude: place.degreesLongitude,
+        ...(name ? { name } : {}),
+        ...(address ? { address } : {}),
+      },
+    };
+  }
+  const cards = m?.contactMessage ? [m.contactMessage] : (m?.contactsArrayMessage?.contacts ?? []);
+  if (cards.length === 0) return {};
+  return {
+    contacts: cards.map((card) => {
+      const phoneNumber = phoneFromVCard(card.vcard ?? '');
+      return { name: card.displayName || phoneNumber || 'Contact', phoneNumber };
+    }),
+  };
+}
+
 function extractTextFromMessage(msg: WAMessage): string | undefined {
   const m = unwrapMessageContent(msg.message);
   if (!m) return undefined;
@@ -143,6 +179,12 @@ function extractTextFromMessage(msg: WAMessage): string | undefined {
   if (m.audioMessage) return m.audioMessage.ptt ? '[Voice note]' : '[Audio]';
   if (m.documentMessage) return `[Document: ${m.documentMessage.fileName ?? 'file'}]`;
   if (m.stickerMessage) return '[Sticker]';
+  const { location, contacts } = extractSharedDetails(msg);
+  if (location) {
+    const label = location.name ?? location.address;
+    return label ? `[Location] ${label}` : '[Location]';
+  }
+  if (contacts) return `[Contact] ${contacts.map((c) => c.name).join(', ')}`;
   if (m.locationMessage || m.liveLocationMessage) return '[Location]';
   if (m.contactMessage || m.contactsArrayMessage) return '[Contact]';
   return undefined;
@@ -826,7 +868,14 @@ export class BaileysProvider implements WhatsAppProvider {
               }
             }
 
-            const messageType: MessageType = mediaMeta ? mediaMeta.type : 'text';
+            const { location, contacts } = extractSharedDetails(msg);
+            const messageType: MessageType = mediaMeta
+              ? mediaMeta.type
+              : location
+                ? 'location'
+                : contacts
+                  ? 'contact'
+                  : 'text';
             const event = {
               senderId,
               externalMessageId: msg.key.id ?? '',
@@ -841,6 +890,8 @@ export class BaileysProvider implements WhatsAppProvider {
               messageType,
               text: text ?? mediaMeta?.caption ?? '[Media]',
               media: downloadedMedia,
+              location,
+              contacts,
               receivedAt: new Date(msgTimeMs).toISOString(),
               raw: msg,
             };

@@ -5,6 +5,7 @@ import { deriveMasterKey } from '@numa/database';
 import {
   BaileysProvider,
   type DatabaseAuthStore,
+  type IncomingMessageEvent,
   type ReactionEvent,
   type ReceiptEvent,
 } from '../src/index.js';
@@ -51,13 +52,17 @@ async function connect() {
   const receipts: ReceiptEvent[] = [];
   const reactions: ReactionEvent[] = [];
   let incoming = 0;
+  const received: IncomingMessageEvent[] = [];
   provider.onReceipt((e) => void receipts.push(e));
   provider.onReaction((e) => void reactions.push(e));
-  provider.onIncomingMessage(() => void incoming++);
+  provider.onIncomingMessage((e) => {
+    incoming++;
+    received.push(e);
+  });
   await provider.createSession('s1');
   ev.emit('connection.update', { connection: 'open' });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-  return { ev, provider, sent, receipts, reactions, settle, incoming: () => incoming, groupReads: () => groupReads };
+  return { ev, provider, sent, receipts, reactions, settle, received, incoming: () => incoming, groupReads: () => groupReads };
 }
 
 describe('receipts', () => {
@@ -209,6 +214,58 @@ describe('replies, edits and other message types', () => {
     const code = t.provider.requestPairingCode('s1', '+1 202 555 0123');
     t.ev.emit('connection.update', { qr: 'qr' });
     assert.equal(await code, 'code-12025550123');
+  });
+});
+
+describe('incoming locations and contacts', () => {
+  async function receive(message: object) {
+    const t = await connect();
+    t.ev.emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        {
+          key: { id: 'in', fromMe: false, remoteJid: CHAT },
+          message,
+          messageTimestamp: Math.floor(Date.now() / 1000),
+        },
+      ],
+    });
+    await t.settle();
+    return t.received[0];
+  }
+
+  it('keeps the coordinates, name and address', async () => {
+    const event = await receive({
+      locationMessage: { degreesLatitude: 6.5, degreesLongitude: 3.4, name: 'Shop', address: '1 Street' },
+    });
+    assert.equal(event.messageType, 'location');
+    assert.equal(event.text, '[Location] Shop');
+    assert.deepEqual(event.location, { latitude: 6.5, longitude: 3.4, name: 'Shop', address: '1 Street' });
+  });
+
+  it('keeps live locations, including on the equator', async () => {
+    const event = await receive({ liveLocationMessage: { degreesLatitude: 0, degreesLongitude: 0 } });
+    assert.equal(event.messageType, 'location');
+    assert.deepEqual(event.location, { latitude: 0, longitude: 0 });
+  });
+
+  it('keeps one or several contacts', async () => {
+    const card = 'BEGIN:VCARD\r\nFN:Ada\r\nitem1.TEL;waid=12025550188:+1 202-555-0188\r\nEND:VCARD';
+    const one = await receive({ contactMessage: { displayName: 'Ada', vcard: card } });
+    assert.equal(one.messageType, 'contact');
+    assert.equal(one.text, '[Contact] Ada');
+    assert.deepEqual(one.contacts, [{ name: 'Ada', phoneNumber: '+12025550188' }]);
+
+    const many = await receive({
+      contactsArrayMessage: {
+        contacts: [
+          { displayName: 'Ada', vcard: card },
+          { displayName: 'Ben', vcard: 'BEGIN:VCARD\nTEL;type=CELL:202 555 0199\nEND:VCARD' },
+          { displayName: 'Cy', vcard: 'BEGIN:VCARD\nEND:VCARD' },
+        ],
+      },
+    });
+    assert.deepEqual(many.contacts?.map((c) => c.phoneNumber), ['+12025550188', '202 555 0199', undefined]);
   });
 });
 

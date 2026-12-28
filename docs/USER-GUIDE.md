@@ -310,6 +310,8 @@ You can edit text messages for 15 minutes after sending, and delete any message 
 
 Add `sender_id` and `to` as usual.
 
+When someone sends you a location or a contact, `message.received` has `message_type` set to `location` or `contact`, with the details in `location` or `contact`. If they share several contacts at once, `contacts` lists them all. A contact's `phone_number` can be `null`. In the message list, the same details are inside `content`.
+
 ### Link a number with a code
 
 If you cannot scan the QR code, open **Link with a code instead** below it, enter the phone number and type the code into WhatsApp.
