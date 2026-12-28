@@ -14,7 +14,7 @@ If Numa is useful to you, please star the repo. It helps other people find it.
 - **Delivery status** that shows when messages are delivered and read
 - **Several numbers** on one server, with API keys limited to the numbers you choose
 - **Signed webhooks** for replies and message status
-- **Dashboard** for linking numbers, chatting, API keys and webhooks
+- **Dashboard** for linking numbers, chatting, API keys, webhooks and an event log
 - **MCP server** so AI assistants can send messages
 - **WordPress plugin** with WooCommerce order notifications
 - **Limits for each API key**, by sends per minute and IP address

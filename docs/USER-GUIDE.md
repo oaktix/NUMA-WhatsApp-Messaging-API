@@ -125,6 +125,7 @@ See the interactive **Java** and **C#** tabs directly on `/docs` (`http://localh
 | **Messages** | Search inbound & outbound logs and inspect full JSON payloads |
 | **API Keys** | Generate SHA-256 hashed Bearer keys and revoke compromised keys |
 | **Webhooks** | Inspect registered endpoints, delivery attempts, and retry failed deliveries |
+| **Event Log** | See messages, webhooks, connections and admin changes in one list, and filter for problems |
 | **Settings** | Review retention policies (7d body / 30d metadata) and hosting notes |
 
 ---

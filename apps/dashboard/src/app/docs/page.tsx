@@ -439,6 +439,7 @@ export default function DocsPage() {
                       <tr><td style={{ color: 'var(--ink)' }}>Messages</td><td style={{ color: 'var(--mute)' }}>Search inbound &amp; outbound logs and click any row to inspect the full JSON payload.</td></tr>
                       <tr><td style={{ color: 'var(--ink)' }}>API Keys</td><td style={{ color: 'var(--mute)' }}>Generate SHA-256 hashed Bearer keys and revoke compromised keys.</td></tr>
                       <tr><td style={{ color: 'var(--ink)' }}>Webhooks</td><td style={{ color: 'var(--mute)' }}>Inspect registered endpoints, delivery attempts, and retry failed deliveries.</td></tr>
+                      <tr><td style={{ color: 'var(--ink)' }}>Event Log</td><td style={{ color: 'var(--mute)' }}>See messages, webhooks, connections and admin changes in one list, and filter for problems.</td></tr>
                       <tr><td style={{ color: 'var(--ink)' }}>Settings</td><td style={{ color: 'var(--mute)' }}>Review retention policies (7d body / 30d metadata) and hosting notes.</td></tr>
                     </tbody>
                   </table>

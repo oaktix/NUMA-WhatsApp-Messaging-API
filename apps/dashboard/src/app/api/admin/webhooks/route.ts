@@ -6,6 +6,7 @@ import {
   encryptString,
   generateWebhookSecret,
   getUrlProblem,
+  writeAuditLog,
 } from '@numa/database';
 import { createWebhookEndpointSchema } from '@numa/validation';
 import { extractErrorMessage, requireAdminUser } from '@/lib/admin-auth';
@@ -62,7 +63,7 @@ export async function GET(request: Request) {
 /** Moves a webhook endpoint to another application, or changes its events. */
 export async function PATCH(request: Request) {
   try {
-    await requireAdminUser(request);
+    const admin = await requireAdminUser(request);
     const body = (await request.json()) as { id?: string };
     const changes = createWebhookEndpointSchema
       .pick({ application_id: true, subscribed_events: true })
@@ -92,6 +93,13 @@ export async function PATCH(request: Request) {
       .maybeSingle();
     if (error) throw error;
     if (!endpoint) return NextResponse.json({ error: 'Endpoint not found' }, { status: 404 });
+    await writeAuditLog(db, {
+      actorId: admin.id,
+      action: 'webhook.updated',
+      resourceType: 'webhook_endpoint',
+      resourceId: endpoint.id,
+      metadata: { url: endpoint.url, ...changes.data },
+    });
     return NextResponse.json({ endpoint });
   } catch (err) {
     const msg = extractErrorMessage(err);
@@ -101,7 +109,7 @@ export async function PATCH(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    await requireAdminUser(request);
+    const admin = await requireAdminUser(request);
     const body = (await request.json()) as {
       action?: string;
       delivery_id?: string;
@@ -189,6 +197,13 @@ export async function POST(request: Request) {
       .single();
     if (error) throw error;
 
+    await writeAuditLog(db, {
+      actorId: admin.id,
+      action: 'webhook.registered',
+      resourceType: 'webhook_endpoint',
+      resourceId: endpoint.id,
+      metadata: { url: endpoint.url, subscribed_events: endpoint.subscribed_events },
+    });
     return NextResponse.json({ endpoint, signingSecret: secret }, { status: 201 });
   } catch (err) {
     const msg = extractErrorMessage(err);

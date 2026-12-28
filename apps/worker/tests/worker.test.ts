@@ -162,6 +162,33 @@ describe('message webhooks', () => {
   });
 });
 
+describe('connection log', () => {
+  it('records each change once, without the pairing steps', async () => {
+    const logged: string[] = [];
+    const query: Record<string, unknown> = {
+      insert: async (row: Row) => void logged.push(row.action as string),
+      then: (resolve: (r: unknown) => void) => resolve({ data: [], error: null }),
+    };
+    for (const name of ['update', 'upsert', 'select', 'eq', 'contains', 'is']) query[name] = () => query;
+    let update: (e: Row) => Promise<void> = async () => {};
+    new EventListener({ from: () => query } as unknown as SupabaseClient, {
+      onConnectionUpdate: (h: typeof update) => (update = h),
+      onIncomingMessage: () => {},
+    } as unknown as WhatsAppProvider).register();
+    for (const status of [
+      'pairing_required',
+      'connected',
+      'reconnecting',
+      'pairing_in_progress',
+      'reconnecting',
+      'connected',
+    ]) {
+      await update({ senderId: LINE, status });
+    }
+    assert.deepEqual(logged, ['connection.connected', 'connection.reconnecting', 'connection.connected']);
+  });
+});
+
 describe('@numa/worker internal auth', () => {
   it('accepts valid x-numa-internal-secret or Bearer token', () => {
     assert.equal(

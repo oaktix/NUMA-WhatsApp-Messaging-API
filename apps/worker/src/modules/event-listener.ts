@@ -5,6 +5,7 @@ import {
   isCloudinaryConfigured,
   MEDIA_BUCKET,
   uploadToCloudinary,
+  writeAuditLog,
 } from '@numa/database';
 import type { WhatsAppProvider } from '@numa/transport';
 import { dispatchWebhookEvent } from './webhook-fanout.js';
@@ -25,7 +26,13 @@ function extFromMime(mimeType: string): string {
   return map[base] ?? 'bin';
 }
 
+/** Connection changes worth keeping in the event log. The steps of pairing are left out. */
+const LOGGED_STATUSES = ['connected', 'reconnecting', 'disconnected', 'logged_out', 'error'];
+
 export class EventListener {
+  /** Last logged status per number, so repeated reconnect attempts are logged once. */
+  private readonly lastLoggedStatus = new Map<string, string>();
+
   constructor(
     private readonly db: SupabaseClient,
     private readonly provider: WhatsAppProvider,
@@ -55,6 +62,16 @@ export class EventListener {
         },
         { onConflict: 'sender_id' },
       );
+
+      if (LOGGED_STATUSES.includes(ev.status) && this.lastLoggedStatus.get(ev.senderId) !== ev.status) {
+        this.lastLoggedStatus.set(ev.senderId, ev.status);
+        await writeAuditLog(this.db, {
+          action: `connection.${ev.status}`,
+          resourceType: 'sender',
+          resourceId: ev.senderId,
+          metadata: ev.error ? { error: ev.error } : {},
+        });
+      }
 
       if (ev.status === 'connected') {
         await dispatchWebhookEvent(this.db, null, 'sender.connected', {

@@ -2,7 +2,14 @@
 
 All notable changes to Numa are listed here. Versions follow [Semantic Versioning](https://semver.org).
 
-## 1.1.1 - 2026-12-28
+## 1.2.0 - 2026-12-28
+
+This version has no new database files.
+
+### Added
+
+- Event Log page in the dashboard: messages, webhooks, connections and admin changes in one list, with filters and a "Problems only" option
+- Lost connections and webhook changes are now recorded, so they appear in the log from this version on
 
 ### Fixed
 

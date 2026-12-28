@@ -9,6 +9,7 @@ import {
   KeyRound,
   Menu,
   MessageSquare,
+  ScrollText,
   Search,
   Settings,
   Smartphone,
@@ -23,6 +24,7 @@ const NAV_ITEMS = [
   { href: '/messages', label: 'Messages', icon: MessageSquare },
   { href: '/api-keys', label: 'API Keys', icon: KeyRound },
   { href: '/webhooks', label: 'Webhooks', icon: Webhook },
+  { href: '/events', label: 'Event Log', icon: ScrollText },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
