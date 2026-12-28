@@ -1,0 +1,18 @@
+# Secrets and local data must never end up in an image
+**/.env
+**/.env.*
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.pem
+**/*.key
+
+**/node_modules
+**/.next
+**/dist
+**/*.tsbuildinfo
+.git
+.github
+docs
+skills
+supabase

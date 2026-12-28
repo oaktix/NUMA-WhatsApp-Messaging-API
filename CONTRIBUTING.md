@@ -19,6 +19,7 @@ pnpm check:wordpress
 
 Some rules for specific areas:
 
+- **Changelog:** add changes people will notice to `CHANGELOG.md`, under an `## Unreleased` heading at the top.
 - **Database:** add a new file in `supabase/migrations`. Do not edit an existing one, because people have already run it.
 - **WordPress plugin:** run `pnpm build:wordpress` after editing it, and commit the new zip.
 - **Private data:** never commit keys, real phone numbers, message content or deployment URLs. Use `your-domain.example` and numbers such as `+12025550123` in examples.

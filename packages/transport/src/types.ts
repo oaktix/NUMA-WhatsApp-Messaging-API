@@ -65,6 +65,33 @@ export interface MediaPayload {
   voice?: boolean;
 }
 
+/** A message being replied to. */
+export interface QuotedMessage {
+  externalMessageId: string;
+  fromMe: boolean;
+  /** Author of the quoted message, when it was not sent from this number. */
+  participant?: string;
+  text: string;
+}
+
+export interface LocationPayload {
+  latitude: number;
+  longitude: number;
+  name?: string;
+  address?: string;
+}
+
+export interface ContactPayload {
+  name: string;
+  phoneNumber: string;
+}
+
+export interface GroupSummary {
+  id: string;
+  name: string;
+  participants: number;
+}
+
 export type ReceiptStatus = 'delivered' | 'read' | 'failed';
 
 /** WhatsApp's confirmation for a message sent from the linked number. */
@@ -107,8 +134,17 @@ export interface WhatsAppProvider {
   restoreSession(senderId: string): Promise<void>;
   disconnectSession(senderId: string): Promise<void>;
   getConnectionStatus(senderId: string): ConnectionStatus;
-  sendTextMessage(senderId: string, to: string, text: string): Promise<OutboundMessageResult>;
-  sendMediaMessage(senderId: string, to: string, media: MediaPayload): Promise<OutboundMessageResult>;
+  sendTextMessage(senderId: string, to: string, text: string, quoted?: QuotedMessage): Promise<OutboundMessageResult>;
+  sendMediaMessage(senderId: string, to: string, media: MediaPayload, quoted?: QuotedMessage): Promise<OutboundMessageResult>;
+  sendLocation(senderId: string, to: string, location: LocationPayload, quoted?: QuotedMessage): Promise<OutboundMessageResult>;
+  sendContact(senderId: string, to: string, contact: ContactPayload, quoted?: QuotedMessage): Promise<OutboundMessageResult>;
+  /** Replaces the text of a message sent from this number. */
+  editMessage(senderId: string, chatId: string, externalMessageId: string, text: string): Promise<void>;
+  /** Deletes a message sent from this number, for everyone in the chat. */
+  deleteMessage(senderId: string, chatId: string, externalMessageId: string): Promise<void>;
+  listGroups(senderId: string): Promise<GroupSummary[]>;
+  /** Returns a code to type into WhatsApp instead of scanning a QR code. */
+  requestPairingCode(senderId: string, phoneNumber: string): Promise<string>;
   sendReaction(senderId: string, target: ReactionTarget, emoji: string | null): Promise<void>;
   getPairingChallenge(senderId: string, phoneNumber?: string): Promise<PairingChallenge | null>;
   onIncomingMessage(handler: IncomingMessageHandler): void;

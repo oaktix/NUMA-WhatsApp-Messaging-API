@@ -51,17 +51,18 @@ server.tool(
 
 server.tool(
   'numa_send_message',
-  'Send an outbound WhatsApp text or media message through a specific Numa sender_id.',
+  'Send a WhatsApp message (text, media, location or contact) from a specific number, optionally as a reply.',
   {
     sender_id: z.string().uuid().describe('UUID of the connected WhatsApp sender to send from'),
     to: z
       .string()
       .min(3)
-      .describe('Recipient phone in E.164 format (e.g. +12025550123) or WhatsApp group JID'),
+      .optional()
+      .describe('Leave out for replies. Recipient phone in E.164 format (e.g. +12025550123) or WhatsApp group JID'),
     type: z
-      .enum(['text', 'image', 'video', 'audio', 'document'])
+      .enum(['text', 'image', 'video', 'audio', 'document', 'location', 'contact'])
       .default('text')
-      .describe('Message type (text or media)'),
+      .describe('Message type'),
     text: z.string().max(4096).optional().describe('Text message body (required for type="text")'),
     media_url: z.string().url().optional().describe('Public/signed URL of media (required for media types)'),
     caption: z.string().max(1024).optional().describe('Optional caption for image/video/document'),
@@ -70,25 +71,26 @@ server.tool(
       .boolean()
       .optional()
       .describe('For type="audio": send as a voice note. The file must be Ogg Opus'),
+    location: z
+      .object({
+        latitude: z.number(),
+        longitude: z.number(),
+        name: z.string().optional(),
+        address: z.string().optional(),
+      })
+      .optional()
+      .describe('Required for type="location"'),
+    contact: z
+      .object({ name: z.string(), phone_number: z.string() })
+      .optional()
+      .describe('Required for type="contact"'),
+    reply_to_message_id: z.string().uuid().optional().describe('ID of the message to quote'),
     idempotency_key: z
       .string()
       .optional()
       .describe('Optional unique key to prevent duplicate sends on retry'),
   },
-  async ({ sender_id, to, type, text, media_url, caption, file_name, voice, idempotency_key }) =>
-    okJson(
-      await client.sendMessage({
-        sender_id,
-        to,
-        type,
-        text,
-        media_url,
-        caption,
-        file_name,
-        voice,
-        idempotency_key,
-      }),
-    ),
+  async (message) => okJson(await client.sendMessage(message)),
 );
 
 server.tool(
@@ -124,6 +126,30 @@ server.tool(
     emoji: z.string().optional().describe('A single emoji. Leave out to remove your reaction'),
   },
   async ({ message_id, emoji }) => okJson(await client.react(message_id, emoji)),
+);
+
+server.tool(
+  'numa_edit_message',
+  'Change the text of a message this application sent in the last 15 minutes.',
+  {
+    message_id: z.string().uuid().describe('UUID of the message'),
+    text: z.string().min(1).max(4096).describe('The new text'),
+  },
+  async ({ message_id, text }) => okJson(await client.editMessage(message_id, text)),
+);
+
+server.tool(
+  'numa_delete_message',
+  'Delete a message this application sent, for everyone in the chat. This cannot be undone.',
+  { message_id: z.string().uuid().describe('UUID of the message') },
+  async ({ message_id }) => okJson(await client.deleteMessage(message_id)),
+);
+
+server.tool(
+  'numa_list_groups',
+  'List the WhatsApp groups a number is in, with the IDs needed to send to them.',
+  { sender_id: z.string().uuid().describe('UUID of the WhatsApp sender') },
+  async ({ sender_id }) => okJson(await client.listGroups(sender_id)),
 );
 
 async function main() {

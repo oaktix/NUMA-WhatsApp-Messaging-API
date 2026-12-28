@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@scarf/scarf': '-'
+
 importers:
 
   .: {}
@@ -43,6 +46,9 @@ importers:
       react-dom:
         specifier: ^19.0.0
         version: 19.3.1(react@19.3.1)
+      swagger-ui-dist:
+        specifier: ^5.36.0
+        version: 5.36.0
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
@@ -1304,6 +1310,9 @@ packages:
       babel-plugin-macros:
         optional: true
 
+  swagger-ui-dist@5.36.0:
+    resolution: {integrity: sha512-Lt6/Kb0gXmLdiabLhvso4VdJP9V7qJWB0zh0gzeXUV3+CMOTzMmvpJRSXN7EAjfwixwmoi9ezDbLHiexC7lA9A==}
+
   thread-stream@3.2.0:
     resolution: {integrity: sha512-zLBvqpwr4Esa0kRjcrzGU6zL25lePWaCLMx0RQFrmteozIfeNdaMLpG5U7PeHzvlFkAWaRKA9/KVW4F60iB+qw==}
 
@@ -2420,6 +2429,8 @@ snapshots:
     dependencies:
       client-only: 0.0.1
       react: 19.3.1
+
+  swagger-ui-dist@5.36.0: {}
 
   thread-stream@3.2.0:
     dependencies:

@@ -19,7 +19,7 @@ export type MessageStatus =
   | 'unknown';
 
 export type MessageDirection = 'outbound' | 'inbound';
-export type MessageType = 'text' | 'image' | 'document' | 'video' | 'audio' | 'unknown';
+export type MessageType = 'text' | 'image' | 'document' | 'video' | 'audio' | 'location' | 'contact' | 'unknown';
 
 export type WebhookEventType =
   | 'message.queued'
@@ -42,6 +42,8 @@ export type ApiErrorCode =
   | 'invalid_payload'
   | 'missing_sender_id'
   | 'duplicate_request'
+  | 'rate_limited'
+  | 'ip_not_allowed'
   | 'internal_error';
 
 export class NumaApiError extends Error {
@@ -49,6 +51,8 @@ export class NumaApiError extends Error {
     public readonly code: ApiErrorCode,
     public readonly statusCode: number,
     message: string,
+    /** Sent as the Retry-After header. */
+    public readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = 'NumaApiError';

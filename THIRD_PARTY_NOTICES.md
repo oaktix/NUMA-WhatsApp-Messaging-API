@@ -13,6 +13,7 @@ Numa's own code is under the [MIT licence](LICENSE). It uses these main packages
 | [Lucide](https://github.com/lucide-icons/lucide) | ISC |
 | [node-qrcode](https://github.com/soldair/node-qrcode) | MIT |
 | [Pino](https://github.com/pinojs/pino) | MIT |
+| [Swagger UI](https://github.com/swagger-api/swagger-ui) | Apache-2.0 |
 | [Zod](https://github.com/colinhacks/zod) | MIT |
 | [Inter](https://github.com/rsms/inter), packaged by [Fontsource](https://github.com/fontsource/fontsource) | OFL-1.1 |
 

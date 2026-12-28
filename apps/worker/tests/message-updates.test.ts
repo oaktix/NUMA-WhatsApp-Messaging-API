@@ -16,6 +16,8 @@ function setup(message: Row = {}, connected = true) {
     direction: 'outbound',
     external_message_id: 'wa-1',
     status: 'sent',
+    message_type: 'text',
+    created_at: new Date().toISOString(),
     content: {},
     ...message,
   };
@@ -25,6 +27,7 @@ function setup(message: Row = {}, connected = true) {
   };
   const webhooks: Array<{ event: string; data: Row }> = [];
   const reactions = new Map<string, string>();
+  const changes: string[] = [];
   const sent: Array<{ target: ReactionTarget; emoji: string | null }> = [];
 
   const db = {
@@ -69,6 +72,8 @@ function setup(message: Row = {}, connected = true) {
 
   const provider = {
     getConnectionStatus: () => (connected ? 'connected' : 'disconnected'),
+    editMessage: async (...args: string[]) => void changes.push(['edit', ...args].join(' ')),
+    deleteMessage: async (...args: string[]) => void changes.push(['delete', ...args].join(' ')),
     sendReaction: async (_s: string, target: ReactionTarget, emoji: string | null) => {
       sent.push({ target, emoji });
     },
@@ -77,7 +82,7 @@ function setup(message: Row = {}, connected = true) {
   const updates = new MessageUpdates(db, provider, [5, 5]);
   const receipt = (status: 'delivered' | 'read' | 'failed') =>
     updates.applyReceipt({ senderId: 'line-1', externalMessageId: 'wa-1', status });
-  return { row, webhooks, reactions, sent, updates, receipt };
+  return { row, webhooks, reactions, sent, changes, updates, receipt };
 }
 
 describe('delivery status', () => {
@@ -164,5 +169,32 @@ describe('reactions', () => {
     const offline = setup({}, false);
     assert.equal((await offline.updates.react('msg-1', '👍')).error, 'sender_disconnected');
     assert.equal(offline.sent.length, 0);
+  });
+});
+
+describe('editing and deleting', () => {
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+  it('changes the message on WhatsApp and in the database', async () => {
+    const t = setup({ content: { text: 'Old', metadata: { order: 1 } } });
+    assert.equal((await t.updates.edit('msg-1', 'New')).status, 200);
+    assert.deepEqual(t.row.content, { text: 'New', metadata: { order: 1 } });
+    assert.ok(t.row.edited_at);
+    assert.equal((await t.updates.remove('msg-1')).status, 200);
+    assert.deepEqual(t.row.content, { deleted: true });
+    assert.deepEqual(t.changes, ['edit line-1 +12025550123 wa-1 New', 'delete line-1 +12025550123 wa-1']);
+    assert.equal((await t.updates.react('msg-1', '👍')).status, 409);
+  });
+
+  it('refuses received, old and media messages', async () => {
+    const refused = [
+      setup({ direction: 'inbound' }).updates.edit('msg-1', 'x'),
+      setup({ direction: 'inbound' }).updates.remove('msg-1'),
+      setup({ message_type: 'image' }).updates.edit('msg-1', 'x'),
+      setup({ created_at: minutesAgo(16) }).updates.edit('msg-1', 'x'),
+      setup({ created_at: minutesAgo(61 * 60) }).updates.remove('msg-1'),
+    ];
+    for (const result of await Promise.all(refused)) assert.equal(result.status, 409);
+    assert.equal((await setup({ created_at: minutesAgo(16) }).updates.remove('msg-1')).status, 200);
   });
 });

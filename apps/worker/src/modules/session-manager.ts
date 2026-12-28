@@ -92,6 +92,15 @@ export class SessionManager {
     await this.provider.createSession(senderId);
   }
 
+  /** Starts linking if needed, then returns a code to type into WhatsApp. */
+  async requestPairingCode(senderId: string, phoneNumber: string): Promise<string> {
+    const linking = ['pairing_required', 'pairing_in_progress', 'reconnecting'];
+    if (!linking.includes(this.provider.getConnectionStatus(senderId))) {
+      await this.connectSender(senderId);
+    }
+    return this.provider.requestPairingCode(senderId, phoneNumber);
+  }
+
   async disconnectSender(senderId: string): Promise<void> {
     await this.provider.disconnectSession(senderId);
     this.activeSenders.delete(senderId);

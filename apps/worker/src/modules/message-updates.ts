@@ -16,22 +16,52 @@ const EVENTS: Record<ReceiptStatus, WebhookEventType> = {
   read: 'message.read',
 };
 
-interface StoredMessage {
+export interface StoredMessage {
   id: string;
   application_id: string | null;
   sender_id: string;
   recipient: string;
   direction: 'inbound' | 'outbound';
   external_message_id: string | null;
+  message_type?: string;
+  created_at?: string;
+  deleted_at?: string | null;
   content: { participantJid?: string; lid?: string; phoneNumber?: string } | null;
 }
 
-const COLUMNS = 'id, application_id, sender_id, recipient, direction, external_message_id, content';
+const COLUMNS =
+  'id, application_id, sender_id, recipient, direction, external_message_id, message_type, content, created_at, deleted_at';
 
-export interface ReactionResult {
+/** WhatsApp only accepts edits for 15 minutes, and deletes for a little over two days. */
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
+const DELETE_WINDOW_MS = 60 * 60 * 60 * 1000;
+
+/** WhatsApp ID of the person who wrote a received message, or undefined for our own. */
+export function authorOf(
+  message: Pick<StoredMessage, 'direction' | 'recipient' | 'content'>,
+): string | undefined {
+  if (message.direction !== 'inbound') return undefined;
+  if (!message.recipient.endsWith('@g.us')) return message.recipient;
+  const { participantJid, lid, phoneNumber } = message.content ?? {};
+  return (
+    participantJid ??
+    lid ??
+    (phoneNumber ? `${phoneNumber.replace(/\D/g, '')}@s.whatsapp.net` : undefined)
+  );
+}
+
+export interface ActionResult {
   status: number;
   error?: string;
   message?: string;
+}
+
+function conflict(message: string, error = 'not_allowed'): ActionResult {
+  return { status: 409, error, message };
+}
+
+function isOlderThan(message: StoredMessage, ageMs: number): boolean {
+  return Date.now() - new Date(message.created_at ?? 0).getTime() > ageMs;
 }
 
 /** Applies receipts and reactions to messages that are already stored. */
@@ -107,31 +137,11 @@ export class MessageUpdates {
   }
 
   /** Sends our own reaction. An emoji of null removes it. */
-  async react(messageId: string, emoji: string | null): Promise<ReactionResult> {
-    const { data, error } = await this.db
-      .from('messages')
-      .select(COLUMNS)
-      .eq('id', messageId)
-      .maybeSingle();
-    if (error) throw error;
-    const message = data as StoredMessage | null;
-    if (!message) return { status: 404, error: 'message_not_found', message: 'Message not found.' };
-    if (!message.external_message_id) {
-      return { status: 409, error: 'message_not_sent', message: 'This message has not been sent yet.' };
-    }
-    if (this.provider.getConnectionStatus(message.sender_id) !== 'connected') {
-      return { status: 409, error: 'sender_disconnected', message: 'Sender is not connected.' };
-    }
-
+  async react(messageId: string, emoji: string | null): Promise<ActionResult> {
+    const { message, problem } = await this.loadForAction(messageId);
+    if (!message) return problem;
     const inbound = message.direction === 'inbound';
-    const participant =
-      inbound && message.recipient.endsWith('@g.us')
-        ? (message.content?.participantJid ??
-          message.content?.lid ??
-          (message.content?.phoneNumber
-            ? `${message.content.phoneNumber.replace(/\D/g, '')}@s.whatsapp.net`
-            : undefined))
-        : undefined;
+    const participant = message.recipient.endsWith('@g.us') ? authorOf(message) : undefined;
 
     await this.provider.sendReaction(
       message.sender_id,
@@ -145,6 +155,89 @@ export class MessageUpdates {
     );
     await this.saveReaction(message.id, 'me', emoji, { from_me: true });
     return { status: 200 };
+  }
+
+  /** Changes the text of a message sent from this number. */
+  async edit(messageId: string, text: string): Promise<ActionResult> {
+    const { message, problem } = await this.loadForAction(messageId);
+    if (!message) return problem;
+    if (message.direction !== 'outbound' || message.message_type !== 'text') {
+      return conflict('Only text messages you sent can be edited.');
+    }
+    if (isOlderThan(message, EDIT_WINDOW_MS)) {
+      return conflict('WhatsApp only allows edits for 15 minutes after sending.');
+    }
+    await this.provider.editMessage(
+      message.sender_id,
+      message.recipient,
+      message.external_message_id,
+      text,
+    );
+    const now = new Date().toISOString();
+    await this.saveChange(message.id, 'message.edited', {
+      content: { ...message.content, text },
+      edited_at: now,
+      updated_at: now,
+    });
+    return { status: 200 };
+  }
+
+  /** Deletes a message sent from this number for everyone, and its stored content. */
+  async remove(messageId: string): Promise<ActionResult> {
+    const { message, problem } = await this.loadForAction(messageId);
+    if (!message) return problem;
+    if (message.direction !== 'outbound') return conflict('Only messages you sent can be deleted.');
+    if (isOlderThan(message, DELETE_WINDOW_MS)) {
+      return conflict('WhatsApp only allows deleting for about two days after sending.');
+    }
+    await this.provider.deleteMessage(
+      message.sender_id,
+      message.recipient,
+      message.external_message_id,
+    );
+    const now = new Date().toISOString();
+    await this.saveChange(message.id, 'message.deleted', {
+      content: { deleted: true },
+      reactions: {},
+      deleted_at: now,
+      updated_at: now,
+    });
+    return { status: 200 };
+  }
+
+  private async saveChange(id: string, event: string, changes: Record<string, unknown>) {
+    const { error } = await this.db.from('messages').update(changes).eq('id', id);
+    if (error) throw error;
+    await this.db
+      .from('message_events')
+      .insert({ message_id: id, event_type: event, event_payload: {} });
+  }
+
+  /** Loads a message that is on WhatsApp and can still be acted on, or explains why not. */
+  private async loadForAction(
+    messageId: string,
+  ): Promise<
+    | { message: StoredMessage & { external_message_id: string }; problem?: undefined }
+    | { message?: undefined; problem: ActionResult }
+  > {
+    const { data, error } = await this.db
+      .from('messages')
+      .select(COLUMNS)
+      .eq('id', messageId)
+      .maybeSingle();
+    if (error) throw error;
+    const message = data as StoredMessage | null;
+    if (!message) {
+      return { problem: { status: 404, error: 'message_not_found', message: 'Message not found.' } };
+    }
+    if (message.deleted_at) return { problem: conflict('This message was deleted.') };
+    if (!message.external_message_id) {
+      return { problem: conflict('This message has not been sent yet.', 'message_not_sent') };
+    }
+    if (this.provider.getConnectionStatus(message.sender_id) !== 'connected') {
+      return { problem: conflict('Sender is not connected.', 'sender_disconnected') };
+    }
+    return { message: { ...message, external_message_id: message.external_message_id } };
   }
 
   private async saveReaction(

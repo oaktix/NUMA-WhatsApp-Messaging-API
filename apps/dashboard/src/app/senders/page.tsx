@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
 import { ClayIcon } from '@/components/ClayIcon';
+import { GroupList, PairWithCode } from '@/components/SenderTools';
 import { EmptyState, ErrorState, SkeletonTable } from '@/components/States';
 import { useSmoothScroll } from '@/components/SmoothScrollProvider';
 import { getAdminAccessToken } from '@/lib/supabase-browser';
@@ -484,6 +485,9 @@ export default function SendersPage() {
                         >
                           Disconnect
                         </button>
+                        {s.connection_status === 'connected' && token && (
+                          <GroupList senderId={s.id} token={token} />
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -607,6 +611,10 @@ export default function SendersPage() {
                     Request QR Again
                   </button>
                 </div>
+              )}
+
+              {!modalConnected && token && (
+                <PairWithCode senderId={onboardingModal.senderId} token={token} />
               )}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>

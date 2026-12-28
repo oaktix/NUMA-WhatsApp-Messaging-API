@@ -9,13 +9,15 @@ If Numa is useful to you, please star the repo. It helps other people find it.
 
 ## What you get
 
-- **REST API** for text, images, video, audio, voice notes, documents and reactions
+- **REST API** for text, images, video, audio, voice notes, documents, locations and contacts
+- **Replies, reactions, edits and deletes**
 - **Delivery status** that shows when messages are delivered and read
 - **Several numbers** on one server, with API keys limited to the numbers you choose
 - **Signed webhooks** for replies and message status
 - **Dashboard** for linking numbers, chatting, API keys and webhooks
 - **MCP server** so AI assistants can send messages
 - **WordPress plugin** with WooCommerce order notifications
+- **Limits for each API key**, by sends per minute and IP address
 - **Encrypted sessions** stored in your own database
 
 Numa itself is free. You may still pay for hosting, depending on the plans you choose.
@@ -61,6 +63,7 @@ Then run `pnpm dev:dashboard`, open <http://localhost:3000/login> and use the lo
 2. Open **SQL Editor** and run each file in [`supabase/migrations`](supabase/migrations) once, in order of file name:
    1. `20261228000000_initial_schema.sql`
    2. `20261229000000_reactions_and_receipts.sql`
+   3. `20261229000001_replies_edits_and_key_limits.sql`
 3. In the **Authentication** settings, turn off new user sign-ups.
 
 ### 2. Create the first admin
@@ -111,7 +114,7 @@ Open <http://localhost:3000/login>, sign in and go to **Senders** to link a numb
 
 ### 5. Put it online
 
-Host the worker on Render and the dashboard on Vercel, or use any hosts that run Node.js. Follow the [deployment guide](docs/deployment.md).
+Host the worker on Render and the dashboard on Vercel, or use any hosts that run Node.js. Follow the [deployment guide](docs/deployment.md). To run both on your own server, see [Docker](docs/docker.md).
 
 ## Send your first message
 
@@ -136,6 +139,8 @@ Replace `https://your-domain.example` with your dashboard's address, or `http://
 | `POST` | `/api/v1/messages` | Send a message |
 | `GET` | `/api/v1/messages` | List messages your app sent, and replies |
 | `GET` | `/api/v1/messages/:id` | Check one message |
+| `PATCH` | `/api/v1/messages/:id` | Edit a message you sent |
+| `DELETE` | `/api/v1/messages/:id` | Delete a message you sent |
 | `POST` | `/api/v1/messages/:id/reaction` | React with an emoji |
 | `DELETE` | `/api/v1/messages/:id/reaction` | Remove your reaction |
 | `POST` | `/api/v1/media/upload-url` | Upload a file of up to 50 MB |
@@ -143,9 +148,10 @@ Replace `https://your-domain.example` with your dashboard's address, or `http://
 | `GET` | `/api/v1/media?path=...` | Get a new link to a stored file |
 | `GET` | `/api/v1/senders` | List the numbers your key can use |
 | `GET` | `/api/v1/senders/:id` | Check one number |
+| `GET` | `/api/v1/senders/:id/groups` | List the groups a number is in |
 | `GET` | `/api/v1/health` | Check that the API is up |
 
-To receive messages, add a webhook. The [user guide](docs/USER-GUIDE.md) has examples in several languages, webhook details and error codes. Your dashboard serves the same docs at `/docs`.
+To receive messages, add a webhook. The [user guide](docs/USER-GUIDE.md) has examples in several languages, webhook details and error codes. Your dashboard serves the same docs at `/docs`, and an interactive API reference at `/docs/api`.
 
 ## Connect WordPress
 
@@ -197,6 +203,12 @@ Both values are required, and the URL must be your own dashboard. An assistant w
 | `packages/*` | Shared code |
 | `integrations/wordpress` | WordPress plugin source |
 | `supabase` | Database schema |
+
+## Contributors
+
+Thank you to everyone who has helped build Numa.
+
+<a href="https://github.com/oaktix/NUMA-WhatsApp-Messaging-API/graphs/contributors">See all contributors</a>. For what changed in each version, read the [changelog](CHANGELOG.md).
 
 ## Contributing and security
 

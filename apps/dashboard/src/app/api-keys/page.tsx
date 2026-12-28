@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { KeyRound, Plus } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
+import { KeyLimits } from '@/components/KeyLimits';
 import { EmptyState, ErrorState, SkeletonTable } from '@/components/States';
 import { getAdminAccessToken } from '@/lib/supabase-browser';
 
@@ -11,6 +12,8 @@ interface ApiKeyRow {
   application_id: string;
   key_prefix: string;
   permissions: { sender_ids?: string[] };
+  rate_limit_per_minute: number | null;
+  allowed_ips: string[] | null;
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
@@ -139,6 +142,21 @@ export default function ApiKeysPage() {
     await refresh(token);
   }
 
+  async function handleLimits(id: string, changes: object): Promise<string | null> {
+    if (!token) return 'Please sign in again.';
+    const res = await fetch('/api/admin/api-keys', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ id, ...changes }),
+    });
+    if (!res.ok) {
+      const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+      return errJson?.error ?? 'Failed to save the limits.';
+    }
+    setKeys((prev) => prev.map((k) => (k.id === id ? { ...k, ...changes } : k)));
+    return null;
+  }
+
   async function handleRevoke(id: string) {
     if (!token) return;
     await fetch(`/api/admin/api-keys?id=${id}`, {
@@ -222,6 +240,7 @@ export default function ApiKeysPage() {
                   <th>App</th>
                   <th>Prefix</th>
                   <th>Numbers</th>
+                  <th>Limits</th>
                   <th>Status</th>
                   <th>Last Used</th>
                   <th>Action</th>
@@ -240,6 +259,17 @@ export default function ApiKeysPage() {
                           senders={senders}
                           selected={k.permissions?.sender_ids ?? []}
                           onChange={(ids) => void handleSendersChange(k.id, ids)}
+                        />
+                      )}
+                    </td>
+                    <td>
+                      {k.revoked_at ? (
+                        '—'
+                      ) : (
+                        <KeyLimits
+                          rateLimit={k.rate_limit_per_minute ?? null}
+                          allowedIps={k.allowed_ips ?? []}
+                          onSave={(changes) => handleLimits(k.id, changes)}
                         />
                       )}
                     </td>

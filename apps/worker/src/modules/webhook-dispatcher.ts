@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   decryptString,
+  delayQueueMessage,
   deleteQueueMessage,
   readQueue,
   safeRequest,
@@ -13,8 +14,11 @@ interface WebhookQueueJob {
   event_id: string;
 }
 
+/** Seconds to wait after each failed attempt. The attempt after the last one is final. */
+const RETRY_DELAYS = [30, 120, 600, 3600];
+
 export class WebhookDispatcher {
-  private readonly maxAttempts = 5;
+  private readonly maxAttempts = RETRY_DELAYS.length + 1;
 
   constructor(
     private readonly db: SupabaseClient,
@@ -22,7 +26,8 @@ export class WebhookDispatcher {
   ) {}
 
   async processNextBatch(batchSize = 5): Promise<number> {
-    const jobs = await readQueue<WebhookQueueJob>(this.db, 'webhook_deliveries', 30, batchSize);
+    // Long enough for a full batch of slow receivers, so no job is picked up twice
+    const jobs = await readQueue<WebhookQueueJob>(this.db, 'webhook_deliveries', 90, batchSize);
     for (const job of jobs) {
       await this.deliverJob(job.msg_id, job.message);
     }
@@ -95,7 +100,7 @@ export class WebhookDispatcher {
     }
 
     const isExhausted = attempt >= this.maxAttempts;
-    const backoffSeconds = Math.pow(2, attempt) * 15;
+    const backoffSeconds = RETRY_DELAYS[attempt - 1] ?? 0;
     const nextAttemptAt = new Date(Date.now() + backoffSeconds * 1000).toISOString();
 
     await this.db
@@ -112,6 +117,8 @@ export class WebhookDispatcher {
 
     if (isExhausted) {
       await deleteQueueMessage(this.db, 'webhook_deliveries', queueMsgId);
+    } else {
+      await delayQueueMessage(this.db, 'webhook_deliveries', queueMsgId, backoffSeconds);
     }
   }
 }

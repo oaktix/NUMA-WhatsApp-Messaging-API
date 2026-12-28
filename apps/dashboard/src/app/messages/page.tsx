@@ -8,7 +8,9 @@ import {
   CheckCheck,
   Clock,
   Code2,
+  Contact,
   Image,
+  MapPin,
   MessageSquare,
   Mic,
   Paperclip,
@@ -27,6 +29,12 @@ import {
 import { DashboardShell } from '@/components/DashboardShell';
 import { ClayIcon } from '@/components/ClayIcon';
 import { MessageReactions } from '@/components/MessageReactions';
+import {
+  ComposerNotice,
+  DetailsForm,
+  MessageTools,
+  type DetailsPayload,
+} from '@/components/MessageTools';
 import { EmptyState, ErrorState, SkeletonTable } from '@/components/States';
 import {
   createSupabaseBrowserClient,
@@ -41,12 +49,16 @@ interface MessageRow {
   sender_id: string;
   recipient: string;
   direction: 'inbound' | 'outbound';
+  message_type?: string;
+  edited_at?: string | null;
+  deleted_at?: string | null;
   status: string;
   error_message?: string | null;
   external_message_id?: string | null;
   reactions?: MessageReaction[];
   content: {
     text?: string;
+    reply_to?: { message_id: string; text: string };
     chatName?: string;
     phoneNumber?: string;
     participantName?: string;
@@ -142,6 +154,9 @@ export default function MessagesPage() {
   const threadEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachFile, setAttachFile] = useState<File | null>(null);
+  const [replyTo, setReplyTo] = useState<MessageRow | null>(null);
+  const [editing, setEditing] = useState<MessageRow | null>(null);
+  const [detailsKind, setDetailsKind] = useState<'location' | 'contact' | null>(null);
   const [asVoice, setAsVoice] = useState(false);
   const [attachType, setAttachType] = useState<'image' | 'video' | 'audio' | 'document' | 'sticker' | null>(null);
 
@@ -314,11 +329,19 @@ export default function MessagesPage() {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeThread?.messages.length, activeKey]);
 
+  // A reply or edit belongs to one chat, so drop it when switching
+  useEffect(() => {
+    setReplyTo(null);
+    setEditing(null);
+    setDetailsKind(null);
+  }, [activeKey]);
+
   async function sendToChat(
     senderId: string,
     to: string,
     text: string,
     media?: { type: 'image' | 'video' | 'audio' | 'document' | 'sticker'; url: string; mimeType?: string; fileName?: string; caption?: string; voice?: boolean },
+    extra: Partial<DetailsPayload> & { reply_to_message_id?: string } = {},
   ) {
     const token = await getAdminAccessToken();
     if (!token) return;
@@ -334,7 +357,7 @@ export default function MessagesPage() {
       direction: 'outbound',
       status: 'queued',
       content: {
-        text: media ? media.caption ?? text : text,
+        text: media ? media.caption ?? text : text || (extra.type ? `[${extra.type}]` : ''),
         ...(media
           ? {
               mediaType: media.type,
@@ -367,6 +390,7 @@ export default function MessagesPage() {
             fileName: media.fileName,
             voice: media.voice,
           }),
+          ...extra,
         }),
       });
       const json = (await res.json()) as { error?: string; message_id?: string };
@@ -405,6 +429,27 @@ export default function MessagesPage() {
     }
   }
 
+  async function changeMessage(id: string, method: 'PATCH' | 'DELETE', text?: string) {
+    setError(null);
+    try {
+      const token = await getAdminAccessToken();
+      const res = await fetch(`/api/admin/messages/${id}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: text === undefined ? undefined : JSON.stringify({ text }),
+      });
+      const failure = res.ok
+        ? null
+        : ((await res.json().catch(() => null)) as { error?: string } | null);
+      await load(true);
+      if (!res.ok) setError(failure?.error ?? 'Failed to change the message.');
+      return res.ok;
+    } catch {
+      setError('Failed to change the message.');
+      return false;
+    }
+  }
+
   async function reactTo(messageId: string, emoji: string | null): Promise<string | null> {
     try {
       const token = await getAdminAccessToken();
@@ -429,6 +474,16 @@ export default function MessagesPage() {
     e.preventDefault();
     if (!activeThread) return;
     const text = replyText.trim();
+    if (editing) {
+      if (!text) return;
+      setSending(true);
+      if (await changeMessage(editing.id, 'PATCH', text)) {
+        setEditing(null);
+        setReplyText('');
+      }
+      setSending(false);
+      return;
+    }
     if (!text && !attachFile) return;
 
     let mediaUrl = '';
@@ -463,7 +518,9 @@ export default function MessagesPage() {
     setAttachFile(null);
     setAttachType(null);
     setAsVoice(false);
-    await sendToChat(activeThread.senderId, activeThread.chatId, text, media);
+    const reply = replyTo ? { reply_to_message_id: replyTo.id } : {};
+    setReplyTo(null);
+    await sendToChat(activeThread.senderId, activeThread.chatId, text, media, reply);
   }
 
   async function handleNewChatSubmit(e: React.FormEvent) {
@@ -650,7 +707,7 @@ export default function MessagesPage() {
                         }}
                       >
                         {t.lastMessage.direction === 'outbound' ? 'You: ' : ''}
-                        {t.lastMessage.content?.text ?? '—'}
+                        {t.lastMessage.deleted_at ? 'Message deleted' : (t.lastMessage.content?.text ?? '—')}
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--ash)', marginTop: 2 }}>
                         {t.phoneNumber && t.displayName !== t.phoneNumber ? `${t.phoneNumber} • ` : ''}
@@ -794,7 +851,24 @@ export default function MessagesPage() {
                                 {m.content.participantName}
                               </div>
                             )}
+                            {m.content?.reply_to && !m.deleted_at && (
+                              <div
+                                style={{
+                                  marginBottom: 6,
+                                  padding: '4px 8px',
+                                  borderLeft: '3px solid var(--accent-blue)',
+                                  background: 'rgba(255, 255, 255, 0.05)',
+                                  fontSize: 12.5,
+                                  color: 'var(--mute)',
+                                }}
+                              >
+                                {m.content.reply_to.text || 'Message'}
+                              </div>
+                            )}
                             {(() => {
+                              if (m.deleted_at) {
+                                return <em style={{ fontSize: 14, color: 'var(--mute)' }}>Message deleted</em>;
+                              }
                               const content = m.content ?? {};
                               const mediaType = content.media?.type ?? content.mediaType;
                               const mediaUrl = content.media?.url ?? content.mediaUrl ?? undefined;
@@ -956,6 +1030,7 @@ export default function MessagesPage() {
                                 color: 'var(--mute)',
                               }}
                             >
+                              {m.edited_at && !m.deleted_at && <span>Edited</span>}
                               <span>{formatChatTime(m.created_at)}</span>
                               {isOut && (
                                 m.status === 'delivered' || m.status === 'read' ? (
@@ -974,14 +1049,62 @@ export default function MessagesPage() {
                         <MessageReactions
                           reactions={m.reactions ?? []}
                           align={isOut ? 'flex-end' : 'flex-start'}
-                          canReact={Boolean(m.external_message_id) && m.status !== 'failed'}
+                          canReact={Boolean(m.external_message_id) && m.status !== 'failed' && !m.deleted_at}
                           onReact={(emoji) => reactTo(m.id, emoji)}
+                        />
+                        <MessageTools
+                          message={m}
+                          align={isOut ? 'flex-end' : 'flex-start'}
+                          onReply={() => {
+                            setEditing(null);
+                            setReplyTo(m);
+                          }}
+                          onEdit={() => {
+                            setReplyTo(null);
+                            setAttachFile(null);
+                            setEditing(m);
+                            setReplyText(m.content?.text ?? '');
+                          }}
+                          onDelete={() => {
+                            if (window.confirm('Delete this message for everyone?')) {
+                              void changeMessage(m.id, 'DELETE');
+                            }
+                          }}
                         />
                       </div>
                     );
                   })}
                   <div ref={threadEndRef} />
                 </div>
+
+                {replyTo && (
+                  <ComposerNotice
+                    label="Replying"
+                    text={replyTo.content?.text ?? 'Message'}
+                    onCancel={() => setReplyTo(null)}
+                  />
+                )}
+                {editing && (
+                  <ComposerNotice
+                    label="Editing"
+                    text={editing.content?.text ?? ''}
+                    onCancel={() => {
+                      setEditing(null);
+                      setReplyText('');
+                    }}
+                  />
+                )}
+                {detailsKind && (
+                  <DetailsForm
+                    key={detailsKind}
+                    kind={detailsKind}
+                    onCancel={() => setDetailsKind(null)}
+                    onSend={(details) => {
+                      setDetailsKind(null);
+                      void sendToChat(activeThread.senderId, activeThread.chatId, '', undefined, details);
+                    }}
+                  />
+                )}
 
                 <form
                   onSubmit={handleReplySubmit}
@@ -990,6 +1113,7 @@ export default function MessagesPage() {
                     borderTop: '1px solid var(--hairline)',
                     background: 'var(--surface-elevated)',
                     display: 'flex',
+                    flexWrap: 'wrap',
                     gap: 8,
                     alignItems: 'flex-end',
                   }}
@@ -1030,6 +1154,30 @@ export default function MessagesPage() {
                       }}
                     />
                   </label>
+                  {(['location', 'contact'] as const).map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      aria-label={`Send a ${kind}`}
+                      title={`Send a ${kind}`}
+                      onClick={() => setDetailsKind((current) => (current === kind ? null : kind))}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 32,
+                        height: 32,
+                        padding: 0,
+                        borderRadius: 8,
+                        background: 'var(--surface)',
+                        border: '1px solid var(--hairline)',
+                        color: 'var(--ink)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {kind === 'location' ? <MapPin size={16} /> : <Contact size={16} />}
+                    </button>
+                  ))}
                   {attachFile && (
                     <div
                       style={{
@@ -1091,7 +1239,7 @@ export default function MessagesPage() {
                     placeholder={`Message ${activeThread.displayName}...`}
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
-                    style={{ flex: 1 }}
+                    style={{ flex: '1 1 160px', minWidth: 0 }}
                   />
                   <button
                     type="submit"
@@ -1099,7 +1247,7 @@ export default function MessagesPage() {
                     disabled={sending || (!replyText.trim() && !attachFile)}
                   >
                     <Send size={14} />
-                    {sending ? 'Sending...' : 'Send'}
+                    {sending ? 'Sending...' : editing ? 'Save' : 'Send'}
                   </button>
                 </form>
               </>
@@ -1233,6 +1381,7 @@ export default function MessagesPage() {
           min-height: 0;
         }
         .wa-thread {
+          min-width: 0;
           display: flex;
           flex-direction: column;
           min-height: 0;
@@ -1251,7 +1400,7 @@ export default function MessagesPage() {
         }
         @media (max-width: 768px) {
           .wa-layout {
-            grid-template-columns: 1fr;
+            grid-template-columns: minmax(0, 1fr);
             height: calc(100vh - 170px);
           }
           .wa-hide-mobile {

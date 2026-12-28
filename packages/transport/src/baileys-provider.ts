@@ -14,10 +14,14 @@ import type { ConnectionStatus, MessageType } from '@numa/shared';
 import { type DatabaseAuthStore, useDatabaseAuthState } from './auth-store.js';
 import type {
   ConnectionUpdateHandler,
+  ContactPayload,
+  GroupSummary,
   IncomingMessageHandler,
+  LocationPayload,
   MediaPayload,
   OutboundMessageResult,
   PairingChallenge,
+  QuotedMessage,
   ReactionHandler,
   ReactionTarget,
   ReceiptHandler,
@@ -48,6 +52,19 @@ function toWhatsAppJid(recipient: string): string {
     throw new Error(`Invalid recipient phone number: ${recipient}`);
   }
   return `${digits}@s.whatsapp.net`;
+}
+
+/** Builds a vCard, escaping characters that have a meaning in the format. */
+function toVCard(contact: ContactPayload): string {
+  const name = contact.name.replace(/[\\;,]/g, '\\$&').replace(/[\r\n]+/g, ' ');
+  const digits = contact.phoneNumber.replace(/\D/g, '');
+  return [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    `FN:${name}`,
+    `TEL;type=CELL;type=VOICE;waid=${digits}:+${digits}`,
+    'END:VCARD',
+  ].join('\n');
 }
 
 /** WhatsApp only plays voice notes recorded as Ogg Opus. */
@@ -196,6 +213,7 @@ export class BaileysProvider implements WhatsAppProvider {
   private readonly reactionHandlers = new Set<ReactionHandler>();
   /** IDs of messages sent by this process, whose echoes from WhatsApp must not be stored again. */
   private readonly ownMessageIds = new Set<string>();
+  private readonly groupListCache = new Map<string, { groups: GroupSummary[]; fetchedAt: number }>();
   private readonly logger = pino({ level: 'info' });
   private readonly socketFactory: typeof makeWASocket;
 
@@ -280,25 +298,54 @@ export class BaileysProvider implements WhatsAppProvider {
     return null;
   }
 
-  async sendTextMessage(
-    senderId: string,
-    to: string,
-    text: string,
-  ): Promise<OutboundMessageResult> {
+  /** Waits for the connection to be ready, which is when WhatsApp starts offering QR codes. */
+  async requestPairingCode(senderId: string, phoneNumber: string): Promise<string> {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const session = this.sessions.get(senderId);
+      if (session?.status === 'connected') throw new Error('This number is already linked.');
+      if (session?.socket && session.latestQr) {
+        return session.socket.requestPairingCode(phoneNumber.replace(/\D/g, ''));
+      }
+      if (Date.now() > deadline) throw new Error('WhatsApp did not respond in time.');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
+  private connectedSocket(senderId: string): WASocket {
     const session = this.sessions.get(senderId);
-    if (!session || !session.socket || session.status !== 'connected') {
+    if (!session?.socket || session.status !== 'connected') {
       throw new Error(
         `Sender "${senderId}" is not connected (status: ${session?.status ?? 'disconnected'}).`,
       );
     }
+    return session.socket;
+  }
 
+  private async deliver(
+    senderId: string,
+    to: string,
+    content: AnyMessageContent,
+    quoted?: QuotedMessage,
+  ): Promise<OutboundMessageResult> {
+    const socket = this.connectedSocket(senderId);
     const jid = toWhatsAppJid(to);
-    const sent = await session.socket.sendMessage(
-      jid,
-      { text },
-      { messageId: this.newMessageId(session.socket) },
-    );
-
+    const sent = await socket.sendMessage(jid, content, {
+      messageId: this.newMessageId(socket),
+      ...(quoted
+        ? {
+            quoted: {
+              key: {
+                remoteJid: jid,
+                id: quoted.externalMessageId,
+                fromMe: quoted.fromMe,
+                ...(quoted.participant ? { participant: quoted.participant } : {}),
+              },
+              message: { conversation: quoted.text },
+            } as WAMessage,
+          }
+        : {}),
+    });
     return {
       externalMessageId: sent?.key?.id ?? '',
       accepted: Boolean(sent?.key?.id),
@@ -306,19 +353,76 @@ export class BaileysProvider implements WhatsAppProvider {
     };
   }
 
+  async sendTextMessage(
+    senderId: string,
+    to: string,
+    text: string,
+    quoted?: QuotedMessage,
+  ): Promise<OutboundMessageResult> {
+    return this.deliver(senderId, to, { text }, quoted);
+  }
+
+  async sendLocation(
+    senderId: string,
+    to: string,
+    location: LocationPayload,
+    quoted?: QuotedMessage,
+  ): Promise<OutboundMessageResult> {
+    const content = {
+      location: {
+        degreesLatitude: location.latitude,
+        degreesLongitude: location.longitude,
+        ...(location.name ? { name: location.name } : {}),
+        ...(location.address ? { address: location.address } : {}),
+      },
+    };
+    return this.deliver(senderId, to, content, quoted);
+  }
+
+  async sendContact(
+    senderId: string,
+    to: string,
+    contact: ContactPayload,
+    quoted?: QuotedMessage,
+  ): Promise<OutboundMessageResult> {
+    const card = { displayName: contact.name, vcard: toVCard(contact) };
+    const content = { contacts: { displayName: contact.name, contacts: [card] } };
+    return this.deliver(senderId, to, content, quoted);
+  }
+
+  async editMessage(
+    senderId: string,
+    chatId: string,
+    externalMessageId: string,
+    text: string,
+  ): Promise<void> {
+    const key = { remoteJid: toWhatsAppJid(chatId), id: externalMessageId, fromMe: true };
+    await this.deliver(senderId, chatId, { text, edit: key });
+  }
+
+  async deleteMessage(senderId: string, chatId: string, externalMessageId: string): Promise<void> {
+    const key = { remoteJid: toWhatsAppJid(chatId), id: externalMessageId, fromMe: true };
+    await this.deliver(senderId, chatId, { delete: key });
+  }
+
+  /** Reads the groups from WhatsApp at most once a minute. */
+  async listGroups(senderId: string): Promise<GroupSummary[]> {
+    const socket = this.connectedSocket(senderId);
+    const cached = this.groupListCache.get(senderId);
+    if (cached && Date.now() - cached.fetchedAt < 60_000) return cached.groups;
+    const groups = Object.values(await socket.groupFetchAllParticipating())
+      .map((g) => ({ id: g.id, name: g.subject, participants: g.size ?? g.participants.length }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    this.groupListCache.set(senderId, { groups, fetchedAt: Date.now() });
+    return groups;
+  }
+
   async sendMediaMessage(
     senderId: string,
     to: string,
     media: MediaPayload,
+    quoted?: QuotedMessage,
   ): Promise<OutboundMessageResult> {
-    const session = this.sessions.get(senderId);
-    if (!session || !session.socket || session.status !== 'connected') {
-      throw new Error(
-        `Sender "${senderId}" is not connected (status: ${session?.status ?? 'disconnected'}).`,
-      );
-    }
-
-    const jid = toWhatsAppJid(to);
     const mediaUpload =
       typeof media.urlOrBuffer === 'string' ? { url: media.urlOrBuffer } : media.urlOrBuffer;
 
@@ -364,15 +468,7 @@ export class BaileysProvider implements WhatsAppProvider {
       }
     }
 
-    const sent = await session.socket.sendMessage(jid, baileyMessage, {
-      messageId: this.newMessageId(session.socket),
-    });
-
-    return {
-      externalMessageId: sent?.key?.id ?? '',
-      accepted: Boolean(sent?.key?.id),
-      timestamp: new Date().toISOString(),
-    };
+    return this.deliver(senderId, to, baileyMessage, quoted);
   }
 
   async sendReaction(
@@ -436,6 +532,7 @@ export class BaileysProvider implements WhatsAppProvider {
       isDisconnecting: false,
     };
     session.isDisconnecting = false;
+    session.latestQr = null;
     this.sessions.set(senderId, session);
 
     try {

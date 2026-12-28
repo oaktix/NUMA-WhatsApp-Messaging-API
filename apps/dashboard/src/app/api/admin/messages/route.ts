@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@numa/database';
+import { NumaApiError } from '@numa/shared';
+import { sendOutboundMessageSchema } from '@numa/validation';
 import { extractErrorMessage, requireAdminUser } from '@/lib/admin-auth';
+import { adminErrorResponse } from '@/lib/admin-response';
 import { wakeWorkerBestEffort } from '@/lib/api-auth';
 import { isLocalDemoMode } from '@/lib/demo-mode';
+import { buildContent, prepareOutbound, resolveRecipient } from '@/lib/outbound';
 import { withReactionList } from '@/lib/reactions';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const E164_REGEX = /^\+?[1-9]\d{6,14}$/;
-const JID_REGEX = /^[\d-]+@(s\.whatsapp\.net|g\.us|lid)$/;
-const ALLOWED_TYPES = new Set(['text', 'image', 'video', 'audio', 'document']);
 
 export async function GET(request: Request) {
   try {
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
     let query = db
       .from('messages')
       .select(
-        'id, sender_id, recipient, direction, message_type, status, error_code, error_message, external_message_id, content, reactions, created_at',
+        'id, sender_id, recipient, direction, message_type, status, error_code, error_message, external_message_id, content, reactions, edited_at, deleted_at, created_at',
       )
       .order('created_at', { ascending: false })
       .limit(500);
@@ -49,90 +50,66 @@ export async function GET(request: Request) {
   }
 }
 
+const MEDIA_TYPES = ['image', 'video', 'audio', 'document'];
+
+/** Accepts the API's field names, plus the camelCase names the dashboard has always sent. */
+function parseBody(body: Record<string, unknown>) {
+  const pick = (...names: string[]) => names.map((name) => body[name]).find((value) => value);
+  const rawType = pick('type', 'mediaType') ?? 'text';
+  const type = rawType === 'sticker' ? 'image' : rawType;
+  const text = typeof body.text === 'string' ? body.text.trim() : undefined;
+  const isMedia = MEDIA_TYPES.includes(String(type));
+  return sendOutboundMessageSchema.safeParse({
+    sender_id: body.sender_id,
+    to: pick('to'),
+    type,
+    text: type === 'text' ? text : undefined,
+    caption: isMedia ? (pick('caption') ?? (text || undefined)) : undefined,
+    media_url: pick('media_url', 'mediaUrl'),
+    mime_type: pick('mime_type', 'mimeType'),
+    file_name: pick('file_name', 'fileName'),
+    voice: type === 'audio' && body.voice === true ? true : undefined,
+    location: body.location,
+    contact: body.contact,
+    reply_to_message_id: pick('reply_to_message_id'),
+  });
+}
+
 export async function POST(request: Request) {
   try {
     await requireAdminUser(request);
-    const body = (await request.json()) as {
-      sender_id?: unknown;
-      to?: unknown;
-      type?: unknown;
-      mediaType?: unknown;
-      text?: unknown;
-      media_url?: unknown;
-      mediaUrl?: unknown;
-      mime_type?: unknown;
-      mimeType?: unknown;
-      file_name?: unknown;
-      fileName?: unknown;
-      caption?: unknown;
-      voice?: unknown;
-    };
-
-    const senderId = typeof body.sender_id === 'string' ? body.sender_id.trim() : '';
-    const to = typeof body.to === 'string' ? body.to.trim() : '';
-    const rawType = typeof body.type === 'string' ? body.type : typeof body.mediaType === 'string' ? body.mediaType : 'text';
-    const msgType = ALLOWED_TYPES.has(rawType) ? rawType : rawType === 'sticker' ? 'image' : 'text';
-    const text = typeof body.text === 'string' ? body.text.trim() : '';
-    const rawUrl = typeof body.media_url === 'string' ? body.media_url : typeof body.mediaUrl === 'string' ? body.mediaUrl : '';
-    const mediaUrl = rawUrl.trim();
-    const mimeType = typeof body.mime_type === 'string' ? body.mime_type.trim() : typeof body.mimeType === 'string' ? body.mimeType.trim() : undefined;
-    const fileName = typeof body.file_name === 'string' ? body.file_name.trim() : typeof body.fileName === 'string' ? body.fileName.trim() : undefined;
-    const caption = typeof body.caption === 'string' ? body.caption.trim() : undefined;
-
-    if (!UUID_REGEX.test(senderId)) {
-      return NextResponse.json({ error: 'sender_id must be a valid UUID' }, { status: 400 });
-    }
-    if (!E164_REGEX.test(to) && !JID_REGEX.test(to)) {
-      return NextResponse.json(
-        { error: 'Recipient must be an E.164 phone number or WhatsApp JID' },
-        { status: 400 },
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const parsed = parseBody(body ?? {});
+    if (!parsed.success) {
+      throw new NumaApiError(
+        'invalid_payload',
+        400,
+        parsed.error.issues.map((issue) => issue.message).join('; '),
       );
     }
-    if (msgType === 'text' && (!text || text.length > 4096)) {
-      return NextResponse.json(
-        { error: 'Message text must be between 1 and 4096 characters' },
-        { status: 400 },
-      );
-    }
-    if (msgType !== 'text' && !mediaUrl) {
-      return NextResponse.json(
-        { error: 'media_url is required for media messages' },
-        { status: 400 },
-      );
-    }
+    const input = parsed.data;
 
     if (isLocalDemoMode()) {
-      const { sendLiveDemoMessage } = await import('@/lib/local-demo-store');
-      const msg = await sendLiveDemoMessage(senderId, to, text || caption || `[${msgType}]`);
+      const { getDemoStore, sendLiveDemoMessage } = await import('@/lib/local-demo-store');
+      const found = getDemoStore().messages.find((m) => m.id === input.reply_to_message_id);
+      const target = found
+        ? { ...found, external_message_id: found.external_message_id ?? null }
+        : null;
+      const to = input.reply_to_message_id ? resolveRecipient(input, target) : (input.to as string);
+      const msg = await sendLiveDemoMessage(input.sender_id, to, '');
+      msg.message_type = input.type;
+      msg.content = buildContent(input, target);
       return NextResponse.json({ success: true, message: msg }, { status: 201 });
     }
 
-    const contentPayload =
-      msgType === 'text'
-        ? { text }
-        : {
-            text: caption || text || `[${msgType}]`,
-            caption: caption || text || null,
-            media_url: mediaUrl,
-            mime_type: mimeType ?? null,
-            file_name: fileName ?? null,
-            ...(msgType === 'audio' && body.voice === true ? { voice: true } : {}),
-            media: {
-              type: msgType,
-              url: mediaUrl,
-              mimeType: mimeType ?? null,
-              fileName: fileName ?? null,
-              caption: caption || text || null,
-            },
-          };
-
     const db = createSupabaseAdminClient();
+    const { recipient, content } = await prepareOutbound(db, input);
     const { data: enqueued, error } = await db.rpc('enqueue_outbound_message', {
       p_application_id: null,
-      p_sender_id: senderId,
-      p_recipient: to,
-      p_message_type: msgType,
-      p_content: contentPayload,
+      p_sender_id: input.sender_id,
+      p_recipient: recipient,
+      p_message_type: input.type,
+      p_content: content,
       p_idempotency_key: null,
     });
     if (error || !enqueued?.[0]) {
@@ -145,7 +122,6 @@ export async function POST(request: Request) {
       { status: 202 },
     );
   } catch (err) {
-    const msg = extractErrorMessage(err);
-    return NextResponse.json({ error: msg }, { status: msg === 'Unauthorized' ? 401 : 500 });
+    return adminErrorResponse(err);
   }
 }

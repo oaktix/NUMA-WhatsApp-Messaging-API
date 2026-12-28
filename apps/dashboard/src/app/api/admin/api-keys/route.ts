@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { createSupabaseAdminClient, generateApiKey, writeAuditLog } from '@numa/database';
-import { createApiKeySchema } from '@numa/validation';
+import { apiKeyChangesSchema } from '@numa/validation';
 import { extractErrorMessage, requireAdminUser } from '@/lib/admin-auth';
 import { isLocalDemoMode } from '@/lib/demo-mode';
+import { isValidIpRule } from '@/lib/ip-allowlist';
 
 export async function GET(request: Request) {
   try {
@@ -22,7 +23,7 @@ export async function GET(request: Request) {
     const db = createSupabaseAdminClient();
     const [{ data: apps }, { data: keys }, { data: senders }] = await Promise.all([
       db.from('applications').select('id, name, description, status, created_at').order('created_at', { ascending: false }),
-      db.from('api_keys').select('id, application_id, key_prefix, permissions, created_at, last_used_at, revoked_at').order('created_at', { ascending: false }),
+      db.from('api_keys').select('id, application_id, key_prefix, permissions, rate_limit_per_minute, allowed_ips, created_at, last_used_at, revoked_at').order('created_at', { ascending: false }),
       db.from('senders').select('id, name, phone_number').order('created_at', { ascending: false }),
     ]);
     return NextResponse.json({
@@ -89,31 +90,37 @@ export async function POST(request: Request) {
   }
 }
 
-/** Replaces the senders an API key (and its app's webhooks) may use. */
+/** Changes the senders an API key (and its app's webhooks) may use, or the key's limits. */
 export async function PATCH(request: Request) {
   try {
     const admin = await requireAdminUser(request);
-    const body = (await request.json()) as { id?: string; sender_ids?: unknown };
-    const senderIds = createApiKeySchema.shape.sender_ids.safeParse(body.sender_ids);
-    if (!body.id || !Array.isArray(body.sender_ids) || !senderIds.success) {
+    const body = (await request.json()) as { id?: string };
+    const parsed = apiKeyChangesSchema.safeParse(body);
+    if (!body.id || !parsed.success || Object.keys(parsed.data).length === 0) {
       return NextResponse.json(
-        { error: 'id and sender_ids (array of UUIDs) are required' },
+        { error: 'Check the values: limits must be 1 to 6000, and numbers must exist' },
         { status: 400 },
       );
     }
+    const badRule = parsed.data.allowed_ips?.find((rule) => !isValidIpRule(rule));
+    if (badRule) {
+      return NextResponse.json({ error: `"${badRule}" is not an IP address or range` }, { status: 400 });
+    }
+    const { sender_ids, ...limits } = parsed.data;
+    const changes = { ...limits, ...(sender_ids ? { permissions: { sender_ids } } : {}) };
 
     if (isLocalDemoMode()) {
       const { getDemoStore } = await import('@/lib/local-demo-store');
       const key = getDemoStore().apiKeys.find((k) => k.id === body.id && !k.revoked_at);
       if (!key) return NextResponse.json({ error: 'Active API key not found' }, { status: 404 });
-      key.permissions = { sender_ids: senderIds.data };
+      Object.assign(key, changes);
       return NextResponse.json({ apiKey: key });
     }
 
     const db = createSupabaseAdminClient();
     const { data: keyRow, error } = await db
       .from('api_keys')
-      .update({ permissions: { sender_ids: senderIds.data } })
+      .update(changes)
       .eq('id', body.id)
       .is('revoked_at', null)
       .select('id, application_id, key_prefix, permissions, created_at')
@@ -123,10 +130,10 @@ export async function PATCH(request: Request) {
 
     await writeAuditLog(db, {
       actorId: admin.id,
-      action: 'api_key.senders_updated',
+      action: sender_ids ? 'api_key.senders_updated' : 'api_key.limits_updated',
       resourceType: 'api_key',
       resourceId: keyRow.id,
-      metadata: { sender_ids: senderIds.data },
+      metadata: parsed.data,
     });
 
     return NextResponse.json({ apiKey: keyRow });

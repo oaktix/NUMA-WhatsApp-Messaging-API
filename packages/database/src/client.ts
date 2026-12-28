@@ -49,6 +49,21 @@ export async function deleteQueueMessage(
   if (error) throw error;
 }
 
+/** Hides a queue message until its next attempt is due. */
+export async function delayQueueMessage(
+  client: SupabaseClient,
+  queueName: 'outbound_messages' | 'webhook_deliveries',
+  msgId: number,
+  seconds: number,
+): Promise<void> {
+  const { error } = await client.rpc('numa_queue_delay', {
+    p_queue_name: queueName,
+    p_msg_id: msgId,
+    p_seconds: seconds,
+  });
+  if (error) throw error;
+}
+
 export async function writeAuditLog(
   client: SupabaseClient,
   entry: {

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { deleteQueueMessage, MAX_MEDIA_BYTES, readQueue, safeRequest } from '@numa/database';
-import type { WhatsAppProvider } from '@numa/transport';
+import type { LocationPayload, QuotedMessage, WhatsAppProvider } from '@numa/transport';
+import { authorOf, type StoredMessage } from './message-updates.js';
 import { dispatchWebhookEvent } from './webhook-fanout.js';
 
 interface OutboundQueueJob {
@@ -36,6 +37,25 @@ export class MessageProcessor {
     return jobs.length;
   }
 
+  private async loadQuoted(messageId?: string): Promise<QuotedMessage | undefined> {
+    if (!messageId) return undefined;
+    const { data, error } = await this.db
+      .from('messages')
+      .select('recipient, direction, external_message_id, content')
+      .eq('id', messageId)
+      .maybeSingle();
+    if (error) throw error;
+    const original = data as (StoredMessage & { content: { text?: string } | null }) | null;
+    // Sent without a quote if the original was removed while this message was waiting
+    if (!original?.external_message_id) return undefined;
+    return {
+      externalMessageId: original.external_message_id,
+      fromMe: original.direction === 'outbound',
+      participant: authorOf(original),
+      text: original.content?.text ?? '',
+    };
+  }
+
   private async handleJob(queueMsgId: number, payload: OutboundQueueJob): Promise<void> {
     const { message_id, sender_id, application_id } = payload;
 
@@ -63,21 +83,44 @@ export class MessageProcessor {
         mime_type?: string;
         file_name?: string;
         voice?: boolean;
+        location?: LocationPayload;
+        contact?: { name: string; phone_number: string };
+        reply_to?: { message_id: string };
         media?: { url?: string; mimeType?: string; fileName?: string; caption?: string };
       };
 
-      const msgType = msg.message_type as 'text' | 'image' | 'video' | 'audio' | 'document';
+      const msgType = msg.message_type as
+        | 'text'
+        | 'image'
+        | 'video'
+        | 'audio'
+        | 'document'
+        | 'location'
+        | 'contact';
+      const quoted = await this.loadQuoted(content.reply_to?.message_id);
       let result;
 
       if (msgType === 'text') {
-        result = await this.provider.sendTextMessage(sender_id, msg.recipient, content.text ?? '');
+        result = await this.provider.sendTextMessage(
+          sender_id,
+          msg.recipient,
+          content.text ?? '',
+          quoted,
+        );
+      } else if (msgType === 'location') {
+        if (!content.location) throw new Error('Missing location details.');
+        result = await this.provider.sendLocation(sender_id, msg.recipient, content.location, quoted);
+      } else if (msgType === 'contact') {
+        if (!content.contact) throw new Error('Missing contact details.');
+        const contact = { name: content.contact.name, phoneNumber: content.contact.phone_number };
+        result = await this.provider.sendContact(sender_id, msg.recipient, contact, quoted);
       } else {
         const mediaUrl = content.media_url ?? content.media?.url;
         if (!mediaUrl) {
           throw new Error(`Missing media_url for outbound ${msgType} message.`);
         }
         const media = await downloadMedia(mediaUrl);
-        result = await this.provider.sendMediaMessage(sender_id, msg.recipient, {
+        const payload = {
           type: msgType,
           urlOrBuffer: media.buffer,
           voice: content.voice,
@@ -87,7 +130,8 @@ export class MessageProcessor {
             (msgType === 'document' || msgType === 'audio' ? media.contentType : undefined),
           caption: content.caption ?? content.media?.caption ?? content.text,
           fileName: content.file_name ?? content.media?.fileName,
-        });
+        };
+        result = await this.provider.sendMediaMessage(sender_id, msg.recipient, payload, quoted);
       }
 
       const nextStatus = result.accepted ? 'sent' : 'unknown';

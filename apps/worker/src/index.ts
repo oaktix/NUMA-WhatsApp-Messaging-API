@@ -68,6 +68,7 @@ async function main(): Promise<void> {
     healthMonitor,
     sessionManager,
     messageUpdates,
+    provider,
     onWake: triggerWake,
   });
 

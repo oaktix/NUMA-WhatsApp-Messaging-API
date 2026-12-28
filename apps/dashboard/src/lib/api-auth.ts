@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseAdminClient, hashApiKey } from '@numa/database';
 import { NumaApiError } from '@numa/shared';
+import { getClientIp, isIpAllowed } from './ip-allowlist';
 
 export interface AuthenticatedApp {
   apiKeyId: string;
   applicationId: string;
   permittedSenderIds: string[];
+  /** Sends per minute, or null for no limit. */
+  rateLimit: number | null;
 }
 
 export async function authenticateApiKey(request: Request): Promise<AuthenticatedApp> {
@@ -24,7 +27,7 @@ export async function authenticateApiKey(request: Request): Promise<Authenticate
 
   const { data: apiKey, error } = await db
     .from('api_keys')
-    .select('id, application_id, permissions, revoked_at')
+    .select('id, application_id, permissions, revoked_at, rate_limit_per_minute, allowed_ips')
     .eq('key_hash', keyHash)
     .maybeSingle();
 
@@ -32,7 +35,18 @@ export async function authenticateApiKey(request: Request): Promise<Authenticate
     throw new NumaApiError('invalid_api_key', 401, 'Invalid or revoked API key.');
   }
 
-  void db
+  const clientIp = getClientIp(request.headers);
+  if (!isIpAllowed(clientIp, apiKey.allowed_ips ?? [])) {
+    throw new NumaApiError(
+      'ip_not_allowed',
+      403,
+      clientIp
+        ? `This API key cannot be used from ${clientIp}.`
+        : 'This API key is limited to certain IP addresses, but the server cannot tell yours. Set NUMA_TRUSTED_PROXIES.',
+    );
+  }
+
+  await db
     .from('api_keys')
     .update({ last_used_at: new Date().toISOString() })
     .eq('id', apiKey.id);
@@ -42,14 +56,36 @@ export async function authenticateApiKey(request: Request): Promise<Authenticate
     apiKeyId: apiKey.id,
     applicationId: apiKey.application_id,
     permittedSenderIds: Array.isArray(permissions.sender_ids) ? permissions.sender_ids : [],
+    rateLimit: apiKey.rate_limit_per_minute ?? null,
   };
+}
+
+/** Counts one action that reaches WhatsApp against the key's limit. */
+export async function consumeQuota(auth: AuthenticatedApp): Promise<void> {
+  if (auth.rateLimit === null) return;
+  const { data, error } = await createSupabaseAdminClient().rpc('consume_api_key_quota', {
+    p_key_id: auth.apiKeyId,
+  });
+  if (error) throw error;
+  const wait = Number(data);
+  if (wait > 0) {
+    throw new NumaApiError(
+      'rate_limited',
+      429,
+      `This API key can send ${auth.rateLimit} times a minute. Try again in ${wait} seconds.`,
+      wait,
+    );
+  }
 }
 
 export function apiErrorResponse(err: unknown): NextResponse {
   if (err instanceof NumaApiError) {
     return NextResponse.json(
       { success: false, error: err.code, message: err.message },
-      { status: err.statusCode },
+      {
+        status: err.statusCode,
+        headers: err.retryAfterSeconds ? { 'Retry-After': String(err.retryAfterSeconds) } : undefined,
+      },
     );
   }
   const message = err instanceof Error ? err.message : 'Internal server error';

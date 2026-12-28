@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@numa/database';
 import { NumaApiError } from '@numa/shared';
 import { reactionEmojiSchema } from '@numa/validation';
-import { apiErrorResponse, authenticateApiKey } from '@/lib/api-auth';
+import { apiErrorResponse, authenticateApiKey, consumeQuota } from '@/lib/api-auth';
 import { readableMessagesFilter } from '@/lib/message-access';
 import { sendReaction } from '@/lib/reactions';
 
@@ -27,6 +27,7 @@ async function react(request: Request, context: Context, emoji: string | null) {
       'API key is not authorized to send via this sender_id.',
     );
   }
+  await consumeQuota(auth);
   await sendReaction(message.id, emoji);
   return NextResponse.json({ success: true, message_id: message.id, emoji });
 }

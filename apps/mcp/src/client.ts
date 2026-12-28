@@ -16,7 +16,7 @@ export class NumaMcpClient {
   }
 
   private async request<T>(
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     body?: Record<string, unknown>,
     requiresAuth = true,
@@ -36,7 +36,7 @@ export class NumaMcpClient {
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(30_000),
     });
 
     const data = (await res.json()) as T & { error?: string; message?: string };
@@ -62,26 +62,32 @@ export class NumaMcpClient {
 
   sendMessage(params: {
     sender_id: string;
-    to: string;
-    type?: 'text' | 'image' | 'video' | 'audio' | 'document';
+    to?: string;
+    type?: 'text' | 'image' | 'video' | 'audio' | 'document' | 'location' | 'contact';
     text?: string;
     media_url?: string;
     caption?: string;
     file_name?: string;
     voice?: boolean;
+    location?: { latitude: number; longitude: number; name?: string; address?: string };
+    contact?: { name: string; phone_number: string };
+    reply_to_message_id?: string;
     idempotency_key?: string;
     metadata?: Record<string, unknown>;
   }) {
     const msgType = params.type ?? 'text';
     return this.request<Record<string, unknown>>('POST', '/api/v1/messages', {
       sender_id: params.sender_id,
-      to: params.to,
+      ...(params.to ? { to: params.to } : {}),
       type: msgType,
       ...(params.text ? { text: params.text } : {}),
       ...(params.media_url ? { media_url: params.media_url } : {}),
       ...(params.caption ? { caption: params.caption } : {}),
       ...(params.file_name ? { file_name: params.file_name } : {}),
       ...(params.voice ? { voice: true } : {}),
+      ...(params.location ? { location: params.location } : {}),
+      ...(params.contact ? { contact: params.contact } : {}),
+      ...(params.reply_to_message_id ? { reply_to_message_id: params.reply_to_message_id } : {}),
       ...(params.idempotency_key ? { idempotency_key: params.idempotency_key } : {}),
       ...(params.metadata ? { metadata: params.metadata } : {}),
     });
@@ -103,6 +109,21 @@ export class NumaMcpClient {
       'GET',
       `/api/v1/messages/${encodeURIComponent(messageId)}`,
     );
+  }
+
+  editMessage(messageId: string, text: string) {
+    const path = `/api/v1/messages/${encodeURIComponent(messageId)}`;
+    return this.request<Record<string, unknown>>('PATCH', path, { text });
+  }
+
+  deleteMessage(messageId: string) {
+    const path = `/api/v1/messages/${encodeURIComponent(messageId)}`;
+    return this.request<Record<string, unknown>>('DELETE', path);
+  }
+
+  listGroups(senderId: string) {
+    const path = `/api/v1/senders/${encodeURIComponent(senderId)}/groups`;
+    return this.request<Record<string, unknown>>('GET', path);
   }
 
   react(messageId: string, emoji?: string) {

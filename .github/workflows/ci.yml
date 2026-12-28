@@ -26,3 +26,21 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        target: [worker, dashboard]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target ${{ matrix.target }} -t numa-${{ matrix.target }} .
+      - run: |
+          docker run -d --name app -p 8080:${{ matrix.target == 'worker' && 3001 || 3000 }} \
+            -e NUMA_INTERNAL_SECRET=ci -e NUMA_ENCRYPTION_KEY=ci-only-encryption-key \
+            -e SUPABASE_URL=http://127.0.0.1:1 -e SUPABASE_SECRET_KEY=ci numa-${{ matrix.target }}
+          curl --retry 20 --retry-delay 2 --retry-all-errors -fsS \
+            http://localhost:8080/${{ matrix.target == 'worker' && 'healthz' || 'api/v1/health' }}
+      - if: failure()
+        run: docker logs app

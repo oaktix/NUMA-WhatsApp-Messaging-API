@@ -1,0 +1,27 @@
+# Start with: docker compose --env-file apps/dashboard/.env.local up -d --build
+services:
+  worker:
+    build:
+      context: .
+      target: worker
+    env_file: apps/worker/.env
+    environment:
+      PORT: "3001"
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      target: dashboard
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY}
+    env_file: apps/dashboard/.env.local
+    environment:
+      NUMA_WORKER_URL: http://worker:3001
+    # Only reachable from this computer. Put an HTTPS proxy in front to open it to others.
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - worker
+    restart: unless-stopped

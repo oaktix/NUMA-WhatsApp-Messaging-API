@@ -19,7 +19,10 @@ export interface DemoMessage {
   recipient: string;
   direction: 'outbound' | 'inbound';
   status: string;
-  content: { text?: string; chatName?: string; phoneNumber?: string; participantName?: string };
+  content: { text?: string; chatName?: string; phoneNumber?: string; participantName?: string; [key: string]: unknown };
+  message_type?: string;
+  edited_at?: string | null;
+  deleted_at?: string | null;
   external_message_id?: string | null;
   reactions?: Array<{ emoji: string; from_me: boolean }>;
   created_at: string;
@@ -30,6 +33,8 @@ export interface DemoApiKey {
   application_id: string;
   key_prefix: string;
   permissions: { sender_ids?: string[] };
+  rate_limit_per_minute: number | null;
+  allowed_ips: string[];
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
@@ -182,6 +187,8 @@ export function addDemoApiKey(applicationName: string, senderIds: string[]) {
     application_id: appId,
     key_prefix: keyPrefix,
     permissions: { sender_ids: senderIds },
+    rate_limit_per_minute: 60,
+    allowed_ips: [],
     created_at: nowIso(),
     last_used_at: null,
     revoked_at: null,

@@ -143,6 +143,9 @@ See the interactive **Java** and **C#** tabs directly on `/docs` (`http://localh
 | `GET` | `/api/v1/media?path=...` | Get a new link to your upload, or to media received by a number your key can use |
 | `GET` | `/api/v1/senders` | List senders authorized for your API key |
 | `GET` | `/api/v1/senders/:id` | Check live connection status of one sender |
+| `GET` | `/api/v1/senders/:id/groups` | List the groups a number is in, with their IDs |
+| `PATCH` | `/api/v1/messages/:id` | Edit a text message you sent: `{"text": "..."}` |
+| `DELETE` | `/api/v1/messages/:id` | Delete a message you sent, for everyone |
 | `GET` | `/api/v1/health` | Public health endpoint |
 
 | Error Code | HTTP | Fix |
@@ -152,6 +155,8 @@ See the interactive **Java** and **C#** tabs directly on `/docs` (`http://localh
 | `unauthorized_sender` | 403 | Assign `sender_id` to the API key in Console → API Keys |
 | `sender_disconnected` | 409 | Reconnect/scan QR in Console → Senders |
 | `invalid_recipient` | 400 | Use E.164 format like `+12025550123` |
+| `rate_limited` | 429 | Wait for the seconds in the `Retry-After` header |
+| `ip_not_allowed` | 403 | Add your server's IP address to the key under API Keys > Limits |
 
 ---
 
@@ -271,3 +276,51 @@ Messages from the API include a `reactions` list. When someone reacts, or remove
 ```
 
 When a reaction is removed, `emoji` is `null` and `removed` is `true`. Webhooks created before this feature need `message.reaction` turned on under **Webhooks > Change events**.
+
+---
+
+## 9. Replies, Edits, Locations, Contacts and Limits
+
+### Reply to a message
+
+Add `reply_to_message_id` with the Numa ID of the message to quote. You can leave out `to`, because the reply goes to the same chat.
+
+```json
+{
+  "sender_id": "9f8c2a10-4b3e-4e1a-9a11-112233445566",
+  "type": "text",
+  "text": "It arrives tomorrow.",
+  "reply_to_message_id": "7a91c4e2-3d11-4f8a-9b22-112233445566"
+}
+```
+
+### Edit or delete a message
+
+You can edit text messages for 15 minutes after sending, and delete any message for 60 hours. These limits come from WhatsApp. Apps can only change messages they sent. Deleting also removes the text stored in Numa, but uploaded media files stay in your storage.
+
+### Send a location or a contact
+
+```json
+{ "type": "location", "location": { "latitude": 6.5244, "longitude": 3.3792, "name": "Our shop", "address": "1 Example Street" } }
+```
+
+```json
+{ "type": "contact", "contact": { "name": "Support", "phone_number": "+12025550188" } }
+```
+
+Add `sender_id` and `to` as usual.
+
+### Link a number with a code
+
+If you cannot scan the QR code, open **Link with a code instead** below it, enter the phone number and type the code into WhatsApp.
+
+### Limit an API key
+
+Under **API Keys > Limits**, you can set:
+
+- **Sends per minute:** counts messages, edits, deletes and reactions. Above the limit, the API answers `429` with a `Retry-After` header.
+- **Allowed IP addresses:** single addresses or ranges such as `203.0.113.0/24`. This works on Vercel without setup. On other hosts, set `NUMA_TRUSTED_PROXIES` first.
+
+### Webhook retries
+
+If your server does not answer with a 2xx status, Numa tries again after 30 seconds, 2 minutes, 10 minutes and 1 hour, then marks the delivery as failed. You can retry it by hand under **Webhooks**.

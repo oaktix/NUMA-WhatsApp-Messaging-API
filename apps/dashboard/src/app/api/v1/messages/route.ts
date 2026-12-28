@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@numa/database';
 import { NumaApiError } from '@numa/shared';
 import { sendOutboundMessageSchema } from '@numa/validation';
-import { apiErrorResponse, authenticateApiKey, wakeWorkerBestEffort } from '@/lib/api-auth';
+import { apiErrorResponse, authenticateApiKey, consumeQuota, wakeWorkerBestEffort } from '@/lib/api-auth';
 import { parseMessageListFilters, readableMessagesFilter } from '@/lib/message-access';
+import { prepareOutbound } from '@/lib/outbound';
 import { withReactionList } from '@/lib/reactions';
 
 export async function POST(request: Request) {
@@ -72,32 +73,15 @@ export async function POST(request: Request) {
       }
     }
 
-    const contentPayload =
-      input.type === 'text'
-        ? { text: input.text ?? '', metadata: input.metadata ?? {} }
-        : {
-            text: input.caption ?? `[${input.type}]`,
-            caption: input.caption ?? null,
-            media_url: input.media_url,
-            mime_type: input.mime_type ?? null,
-            file_name: input.file_name ?? null,
-            ...(input.voice ? { voice: true } : {}),
-            media: {
-              type: input.type,
-              url: input.media_url,
-              mimeType: input.mime_type ?? null,
-              fileName: input.file_name ?? null,
-              caption: input.caption ?? null,
-            },
-            metadata: input.metadata ?? {},
-          };
+    const { recipient, content } = await prepareOutbound(db, input, readableMessagesFilter(auth));
+    await consumeQuota(auth);
 
     const { data: enqueued, error } = await db.rpc('enqueue_outbound_message', {
       p_application_id: auth.applicationId,
       p_sender_id: input.sender_id,
-      p_recipient: input.to,
+      p_recipient: recipient,
       p_message_type: input.type,
-      p_content: contentPayload,
+      p_content: content,
       p_idempotency_key: input.idempotency_key ?? null,
     });
 
@@ -132,7 +116,7 @@ export async function GET(request: Request) {
     const db = createSupabaseAdminClient();
     let query = db
       .from('messages')
-      .select('id, sender_id, recipient, direction, message_type, content, status, external_message_id, reactions, created_at, updated_at')
+      .select('id, sender_id, recipient, direction, message_type, content, status, external_message_id, reactions, edited_at, deleted_at, created_at, updated_at')
       .or(readableMessagesFilter(auth))
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);

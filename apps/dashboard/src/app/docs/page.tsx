@@ -524,11 +524,14 @@ export default function DocsPage() {
                     <tbody>
                       <tr><td><code>sender_id</code></td><td>UUID</td><td><span className="rc-badge rc-badge-red">Required</span></td><td style={{ color: 'var(--mute)' }}>The connected WhatsApp sender UUID to send from. No default fallback.</td></tr>
                       <tr><td><code>to</code></td><td>String</td><td><span className="rc-badge rc-badge-red">Required</span></td><td style={{ color: 'var(--mute)' }}>Recipient phone number in E.164 format (e.g. <code>+12025550123</code>).</td></tr>
-                      <tr><td><code>type</code></td><td>String</td><td><span className="rc-badge rc-badge-red">Required</span></td><td style={{ color: 'var(--mute)' }}><code>&quot;text&quot;</code>, <code>&quot;image&quot;</code>, <code>&quot;video&quot;</code>, <code>&quot;audio&quot;</code>, or <code>&quot;document&quot;</code>.</td></tr>
+                      <tr><td><code>type</code></td><td>String</td><td><span className="rc-badge rc-badge-red">Required</span></td><td style={{ color: 'var(--mute)' }}><code>&quot;text&quot;</code>, <code>&quot;image&quot;</code>, <code>&quot;video&quot;</code>, <code>&quot;audio&quot;</code>, <code>&quot;document&quot;</code>, <code>&quot;location&quot;</code>, or <code>&quot;contact&quot;</code>.</td></tr>
                       <tr><td><code>text</code></td><td>String</td><td><span className="rc-badge">Conditional</span></td><td style={{ color: 'var(--mute)' }}>Message body (1 to 4,096 chars). Required when <code>type=&quot;text&quot;</code>.</td></tr>
                       <tr><td><code>media_url</code></td><td>URL</td><td><span className="rc-badge">Conditional</span></td><td style={{ color: 'var(--mute)' }}>Public or signed URL (e.g. from <code>POST /api/v1/media</code>). Required for media types.</td></tr>
                       <tr><td><code>caption</code></td><td>String</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>Optional caption for image, video, or document messages.</td></tr>
                       <tr><td><code>voice</code></td><td>Boolean</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>Send audio as a voice note. The file must be Ogg Opus; other audio is sent as a normal audio file.</td></tr>
+                      <tr><td><code>reply_to_message_id</code></td><td>UUID</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>Quote this message. <code>to</code> can then be left out.</td></tr>
+                      <tr><td><code>location</code></td><td>Object</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>For <code>type=&quot;location&quot;</code>: <code>latitude</code>, <code>longitude</code>, and optionally <code>name</code> and <code>address</code>.</td></tr>
+                      <tr><td><code>contact</code></td><td>Object</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>For <code>type=&quot;contact&quot;</code>: <code>name</code> and <code>phone_number</code>.</td></tr>
                       <tr><td><code>idempotency_key</code></td><td>String</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>Unique key (e.g. invoice ID) preventing duplicate sends on network retries.</td></tr>
                       <tr><td><code>metadata</code></td><td>Object</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>Arbitrary JSON metadata stored alongside the message.</td></tr>
                     </tbody>
@@ -542,6 +545,9 @@ export default function DocsPage() {
               <h2 style={{ fontSize: 22, fontWeight: 500, color: 'var(--ink)', marginBottom: 12 }}>
                 All REST API Endpoints
               </h2>
+              <p style={{ margin: '0 0 14px', fontSize: 14, color: 'var(--mute)' }}>
+                Try them in the <Link href="/docs/api" style={{ textDecoration: 'underline' }}>interactive API reference</Link>.
+              </p>
               <div className="rc-card" style={{ padding: 0, overflow: 'hidden' }}>
                 <div className="rc-table-wrap">
                   <table className="rc-table">
@@ -563,6 +569,9 @@ export default function DocsPage() {
                       <tr><td><span className="rc-badge rc-badge-green">GET</span></td><td><code>/api/v1/messages/:id</code></td><td style={{ color: 'var(--mute)' }}>Retrieve status and error details for a specific message.</td></tr>
                       <tr><td><span className="rc-badge rc-badge-green">GET</span></td><td><code>/api/v1/senders</code></td><td style={{ color: 'var(--mute)' }}>List WhatsApp numbers your API key is permitted to use.</td></tr>
                       <tr><td><span className="rc-badge rc-badge-green">GET</span></td><td><code>/api/v1/senders/:id</code></td><td style={{ color: 'var(--mute)' }}>Retrieve live connection status for a specific sender.</td></tr>
+                      <tr><td><span className="rc-badge rc-badge-green">GET</span></td><td><code>/api/v1/senders/:id/groups</code></td><td style={{ color: 'var(--mute)' }}>List the groups a number is in, with the IDs to send to.</td></tr>
+                      <tr><td><span className="rc-badge rc-badge-blue">PATCH</span></td><td><code>/api/v1/messages/:id</code></td><td style={{ color: 'var(--mute)' }}>Edit a text message you sent in the last 15 minutes: <code>{`{ "text": "..." }`}</code>.</td></tr>
+                      <tr><td><span className="rc-badge rc-badge-red">DELETE</span></td><td><code>/api/v1/messages/:id</code></td><td style={{ color: 'var(--mute)' }}>Delete a message you sent in the last 60 hours, for everyone.</td></tr>
                       <tr><td><span className="rc-badge rc-badge-green">GET</span></td><td><code>/api/v1/health</code></td><td style={{ color: 'var(--mute)' }}>Public API health check (no auth required).</td></tr>
                     </tbody>
                   </table>
@@ -911,6 +920,8 @@ add_action('numa_whatsapp_webhook_received', function ($payload) {
                       <tr><td><code>unauthorized_sender</code></td><td>403</td><td style={{ color: 'var(--mute)' }}>Assign this <code>sender_id</code> to the API key in Console → API Keys.</td></tr>
                       <tr><td><code>sender_disconnected</code></td><td>409</td><td style={{ color: 'var(--mute)' }}>Scan a fresh QR code in Console → Senders.</td></tr>
                       <tr><td><code>invalid_recipient</code></td><td>400</td><td style={{ color: 'var(--mute)' }}>Use international phone format (e.g. <code>+12025550123</code>).</td></tr>
+                      <tr><td><code>rate_limited</code></td><td>429</td><td style={{ color: 'var(--mute)' }}>Wait for the seconds in the <code>Retry-After</code> header, or raise the limit under API Keys.</td></tr>
+                      <tr><td><code>ip_not_allowed</code></td><td>403</td><td style={{ color: 'var(--mute)' }}>Add this server&apos;s IP address to the key under API Keys → Limits.</td></tr>
                       <tr><td><code>duplicate_request</code></td><td>200</td><td style={{ color: 'var(--mute)' }}>Idempotency key matched an existing message; original ID returned safely.</td></tr>
                     </tbody>
                   </table>

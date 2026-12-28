@@ -2,6 +2,7 @@ import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import type { HealthMonitor } from './modules/health-monitor.js';
 import type { MessageUpdates } from './modules/message-updates.js';
+import type { WhatsAppProvider } from '@numa/transport';
 import type { SessionManager } from './modules/session-manager.js';
 
 export interface WorkerServerOptions {
@@ -10,6 +11,7 @@ export interface WorkerServerOptions {
   healthMonitor: HealthMonitor;
   sessionManager: SessionManager;
   messageUpdates: MessageUpdates;
+  provider: WhatsAppProvider;
   onWake: () => void;
 }
 
@@ -96,6 +98,47 @@ export function createWorkerServer(options: WorkerServerOptions): http.Server {
         const { status, ...result } = await options.messageUpdates.react(body.message_id, emoji);
         sendJson(status, result);
         return;
+      }
+
+      if (method === 'POST' && /^\/internal\/messages\/(edit|delete)$/.test(url.pathname)) {
+        const body = await readJsonBody(req);
+        const isEdit = url.pathname.endsWith('/edit');
+        if (typeof body.message_id !== 'string' || (isEdit && typeof body.text !== 'string')) {
+          sendJson(400, { error: 'invalid_request' });
+          return;
+        }
+        const { status, ...result } = isEdit
+          ? await options.messageUpdates.edit(body.message_id, body.text as string)
+          : await options.messageUpdates.remove(body.message_id);
+        sendJson(status, result);
+        return;
+      }
+
+      const senderMatch = url.pathname.match(/^\/internal\/senders\/([^/]+)\/(groups|pairing-code)$/);
+      if (senderMatch) {
+        const [, senderId, action] = senderMatch;
+        const connected = options.provider.getConnectionStatus(senderId) === 'connected';
+        if (method === 'GET' && action === 'groups') {
+          if (!connected) {
+            sendJson(409, { error: 'sender_disconnected', message: 'Sender is not connected.' });
+            return;
+          }
+          sendJson(200, { groups: await options.provider.listGroups(senderId) });
+          return;
+        }
+        if (method === 'POST' && action === 'pairing-code') {
+          if (connected) {
+            sendJson(409, { error: 'already_linked', message: 'This number is already linked.' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const code = await options.sessionManager.requestPairingCode(
+            senderId,
+            String(body.phone_number ?? ''),
+          );
+          sendJson(200, { code });
+          return;
+        }
       }
 
       const disconnectMatch = url.pathname.match(/^\/internal\/senders\/([^/]+)\/disconnect$/);

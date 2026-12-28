@@ -21,6 +21,7 @@ Set these in `apps/dashboard/.env.local` and `apps/worker/.env` on your computer
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable key. The older `NEXT_PUBLIC_SUPABASE_ANON_KEY` also works. |
 | `NUMA_WORKER_URL` | Yes | Your worker's URL, for example `http://localhost:3001`. |
 | `NEXT_PUBLIC_NUMA_DEMO_MODE` | No | Set to `true` to try the interface with sample data. Ignored once Supabase is configured. |
+| `NUMA_TRUSTED_PROXIES` | No | How many reverse proxies are in front of the dashboard, usually `1`. Needed to limit API keys by IP address, except on Vercel. Do not set it if people can reach the dashboard without the proxy. |
 
 Values starting with `NEXT_PUBLIC_` are visible in the browser. Rebuild the dashboard after changing them.
 
