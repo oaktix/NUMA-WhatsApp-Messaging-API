@@ -18,6 +18,7 @@ export const sendOutboundMessageSchema = z
     caption: z.string().max(1024).optional(),
     mime_type: z.string().max(128).optional(),
     file_name: z.string().max(255).optional(),
+    voice: z.boolean().optional(),
     idempotency_key: z.string().min(1).max(128).optional(),
     metadata: z.record(z.unknown()).optional(),
   })
@@ -36,9 +37,39 @@ export const sendOutboundMessageSchema = z
         path: ['media_url'],
       });
     }
+    if (val.voice && val.type !== 'audio') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'voice can only be used when type is "audio"',
+        path: ['voice'],
+      });
+    }
   });
 
 export type SendOutboundMessageInput = z.infer<typeof sendOutboundMessageSchema>;
+
+const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|^[\d#*]\uFE0F?\u20E3$/u;
+
+export const reactionEmojiSchema = z
+  .string()
+  .max(64)
+  .refine(
+    (v) => EMOJI.test(v) && [...new Intl.Segmenter().segment(v)].length === 1,
+    'emoji must be a single emoji',
+  );
+
+export const mediaUploadSchema = z.object({
+  file_name: z.string().min(1, 'file_name is required').max(255),
+  mime_type: z
+    .string()
+    .max(128)
+    .regex(/^[\w.+-]+\/[\w.+-]+(\s*;\s*[\w-]+=[\w."+-]+)*$/, 'mime_type is not valid'),
+  file_size: z
+    .number()
+    .int()
+    .positive()
+    .max(50 * 1024 * 1024, 'Files can be up to 50 MB'),
+});
 
 export const createSenderSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -57,6 +88,7 @@ export const webhookEventsList = [
   'message.read',
   'message.failed',
   'message.received',
+  'message.reaction',
   'sender.connected',
   'sender.disconnected',
 ] as const;

@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import type { HealthMonitor } from './modules/health-monitor.js';
+import type { MessageUpdates } from './modules/message-updates.js';
 import type { SessionManager } from './modules/session-manager.js';
 
 export interface WorkerServerOptions {
@@ -8,6 +9,7 @@ export interface WorkerServerOptions {
   internalSecret: string;
   healthMonitor: HealthMonitor;
   sessionManager: SessionManager;
+  messageUpdates: MessageUpdates;
   onWake: () => void;
 }
 
@@ -81,6 +83,18 @@ export function createWorkerServer(options: WorkerServerOptions): http.Server {
         }
         await options.sessionManager.connectSender(senderId);
         sendJson(200, { connected_initiated: true, sender_id: senderId });
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/internal/reactions') {
+        const body = await readJsonBody(req);
+        if (typeof body.message_id !== 'string') {
+          sendJson(400, { error: 'missing_message_id' });
+          return;
+        }
+        const emoji = typeof body.emoji === 'string' && body.emoji ? body.emoji : null;
+        const { status, ...result } = await options.messageUpdates.react(body.message_id, emoji);
+        sendJson(status, result);
         return;
       }
 

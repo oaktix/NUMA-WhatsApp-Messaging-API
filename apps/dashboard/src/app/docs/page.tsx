@@ -528,6 +528,7 @@ export default function DocsPage() {
                       <tr><td><code>text</code></td><td>String</td><td><span className="rc-badge">Conditional</span></td><td style={{ color: 'var(--mute)' }}>Message body (1 to 4,096 chars). Required when <code>type=&quot;text&quot;</code>.</td></tr>
                       <tr><td><code>media_url</code></td><td>URL</td><td><span className="rc-badge">Conditional</span></td><td style={{ color: 'var(--mute)' }}>Public or signed URL (e.g. from <code>POST /api/v1/media</code>). Required for media types.</td></tr>
                       <tr><td><code>caption</code></td><td>String</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>Optional caption for image, video, or document messages.</td></tr>
+                      <tr><td><code>voice</code></td><td>Boolean</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>Send audio as a voice note. The file must be Ogg Opus; other audio is sent as a normal audio file.</td></tr>
                       <tr><td><code>idempotency_key</code></td><td>String</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>Unique key (e.g. invoice ID) preventing duplicate sends on network retries.</td></tr>
                       <tr><td><code>metadata</code></td><td>Object</td><td><span className="rc-badge">Optional</span></td><td style={{ color: 'var(--mute)' }}>Arbitrary JSON metadata stored alongside the message.</td></tr>
                     </tbody>
@@ -553,7 +554,10 @@ export default function DocsPage() {
                     </thead>
                     <tbody>
                       <tr><td><span className="rc-badge rc-badge-blue">POST</span></td><td><code>/api/v1/messages</code></td><td style={{ color: 'var(--mute)' }}>Queue an outbound WhatsApp text or media message.</td></tr>
-                      <tr><td><span className="rc-badge rc-badge-blue">POST</span></td><td><code>/api/v1/media</code></td><td style={{ color: 'var(--mute)' }}>Upload a file (<code>multipart/form-data</code>) and get a signed <code>media_url</code>.</td></tr>
+                      <tr><td><span className="rc-badge rc-badge-blue">POST</span></td><td><code>/api/v1/media</code></td><td style={{ color: 'var(--mute)' }}>Upload a small file (<code>multipart/form-data</code>) and get a signed <code>media_url</code>.</td></tr>
+                      <tr><td><span className="rc-badge rc-badge-blue">POST</span></td><td><code>/api/v1/media/upload-url</code></td><td style={{ color: 'var(--mute)' }}>Upload a file of up to 50 MB straight to storage. Use this for files over about 4 MB on Vercel. See the user guide.</td></tr>
+                      <tr><td><span className="rc-badge rc-badge-blue">POST</span></td><td><code>/api/v1/messages/:id/reaction</code></td><td style={{ color: 'var(--mute)' }}>React to a message: <code>{`{ "emoji": "👍" }`}</code>.</td></tr>
+                      <tr><td><span className="rc-badge rc-badge-red">DELETE</span></td><td><code>/api/v1/messages/:id/reaction</code></td><td style={{ color: 'var(--mute)' }}>Remove your reaction.</td></tr>
                       <tr><td><span className="rc-badge rc-badge-green">GET</span></td><td><code>/api/v1/media?path=...</code></td><td style={{ color: 'var(--mute)' }}>Get a fresh signed download URL for an inbound or outbound media path.</td></tr>
                       <tr><td><span className="rc-badge rc-badge-green">GET</span></td><td><code>/api/v1/messages</code></td><td style={{ color: 'var(--mute)' }}>List messages your app sent and replies to its numbers. Supports <code>limit</code>, <code>offset</code>, <code>direction=inbound</code> or <code>outbound</code>, and <code>sender_id</code>.</td></tr>
                       <tr><td><span className="rc-badge rc-badge-green">GET</span></td><td><code>/api/v1/messages/:id</code></td><td style={{ color: 'var(--mute)' }}>Retrieve status and error details for a specific message.</td></tr>
@@ -579,7 +583,8 @@ export default function DocsPage() {
               <p style={{ margin: 0, fontSize: 14, color: 'var(--mute)' }}>
                 API acceptance (<code>queued</code>) means the job is safely saved in PostgreSQL.{' '}
                 <code>delivered</code> and <code>read</code> are only recorded when WhatsApp confirms
-                receipt.
+                receipt. <code>read</code> needs the recipient to have read receipts on. In groups, one
+                member is enough.
               </p>
             </section>
 
@@ -591,7 +596,7 @@ export default function DocsPage() {
               <p style={{ margin: '0 0 14px', fontSize: 14, color: 'var(--mute)' }}>
                 Subscribed events: <code>message.queued</code>, <code>message.sent</code>,{' '}
                 <code>message.delivered</code>, <code>message.read</code>, <code>message.failed</code>,{' '}
-                <code>message.received</code>, <code>sender.connected</code>,{' '}
+                <code>message.received</code>, <code>message.reaction</code>, <code>sender.connected</code>,{' '}
                 <code>sender.disconnected</code>.
               </p>
               <div className="rc-card" style={{ padding: 0, overflow: 'hidden' }}>

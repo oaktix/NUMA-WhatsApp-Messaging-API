@@ -31,6 +31,17 @@ interface AppRow {
   has_sender_access: boolean;
 }
 
+const EVENT_OPTIONS = [
+  'message.received',
+  'message.sent',
+  'message.delivered',
+  'message.read',
+  'message.failed',
+  'message.reaction',
+  'sender.connected',
+  'sender.disconnected',
+];
+
 function WebhooksContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -96,7 +107,13 @@ function WebhooksContent() {
       body: JSON.stringify({
         application_id: newAppId,
         url: newUrl.trim(),
-        subscribed_events: ['message.received', 'message.delivered', 'message.failed'],
+        subscribed_events: [
+          'message.received',
+          'message.delivered',
+          'message.read',
+          'message.failed',
+          'message.reaction',
+        ],
       }),
     });
     if (res.ok) {
@@ -107,19 +124,22 @@ function WebhooksContent() {
     }
   }
 
-  async function moveEndpoint(id: string, applicationId: string) {
+  async function updateEndpoint(
+    id: string,
+    changes: { application_id?: string; subscribed_events?: string[] },
+  ) {
     if (!token) return;
     const res = await fetch('/api/admin/webhooks', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ id, application_id: applicationId }),
+      body: JSON.stringify({ id, ...changes }),
     });
     if (!res.ok) {
       const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
-      setError(errJson?.error ?? 'Failed to change the webhook app.');
+      setError(errJson?.error ?? 'Failed to change the webhook.');
       return;
     }
-    await refresh(token);
+    setEndpoints((prev) => prev.map((ep) => (ep.id === id ? { ...ep, ...changes } : ep)));
   }
 
   async function retryDelivery(deliveryId: string) {
@@ -280,7 +300,7 @@ function WebhooksContent() {
                           className="rc-input"
                           aria-label={`App for ${ep.url}`}
                           value={ep.application_id}
-                          onChange={(e) => void moveEndpoint(ep.id, e.target.value)}
+                          onChange={(e) => void updateEndpoint(ep.id, { application_id: e.target.value })}
                         >
                           {apps.map((app) => (
                             <option key={app.id} value={app.id}>
@@ -296,7 +316,33 @@ function WebhooksContent() {
                           </div>
                         )}
                       </td>
-                      <td style={{ color: 'var(--mute)' }}>{ep.subscribed_events.join(', ')}</td>
+                      <td style={{ color: 'var(--mute)' }}>
+                        {ep.subscribed_events.join(', ')}
+                        <details style={{ marginTop: 6 }}>
+                          <summary style={{ cursor: 'pointer', color: 'var(--ink)' }}>Change events</summary>
+                          {EVENT_OPTIONS.map((event) => {
+                            const on = ep.subscribed_events.includes(event);
+                            return (
+                              <label key={event} style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={on}
+                                  // At least one event is required
+                                  disabled={on && ep.subscribed_events.length === 1}
+                                  onChange={() =>
+                                    void updateEndpoint(ep.id, {
+                                      subscribed_events: on
+                                        ? ep.subscribed_events.filter((name) => name !== event)
+                                        : [...ep.subscribed_events, event],
+                                    })
+                                  }
+                                />
+                                {event}
+                              </label>
+                            );
+                          })}
+                        </details>
+                      </td>
                       <td>
                         <span className={`rc-badge ${ep.enabled ? 'rc-badge-green' : 'rc-badge-red'}`}>
                           {ep.enabled ? 'enabled' : 'disabled'}

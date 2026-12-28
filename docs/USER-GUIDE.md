@@ -136,7 +136,10 @@ See the interactive **Java** and **C#** tabs directly on `/docs` (`http://localh
 | `POST` | `/api/v1/messages` | Send a text or media message |
 | `GET` | `/api/v1/messages` | List messages your app sent and replies to its numbers. Optional: `limit`, `offset`, `direction` (`inbound` or `outbound`), `sender_id` |
 | `GET` | `/api/v1/messages/:id` | Check status and error details of one message |
-| `POST` | `/api/v1/media` | Upload a file (`multipart/form-data`, field `file`) and get a `media_url` |
+| `POST` | `/api/v1/messages/:id/reaction` | React with one emoji: `{"emoji": "👍"}` |
+| `DELETE` | `/api/v1/messages/:id/reaction` | Remove your reaction |
+| `POST` | `/api/v1/media/upload-url` | Upload a file of up to 50 MB (see [section 8](#8-media-voice-notes-status-and-reactions)) |
+| `POST` | `/api/v1/media` | Upload a small file (`multipart/form-data`, field `file`) and get a `media_url` |
 | `GET` | `/api/v1/media?path=...` | Get a new link to your upload, or to media received by a number your key can use |
 | `GET` | `/api/v1/senders` | List senders authorized for your API key |
 | `GET` | `/api/v1/senders/:id` | Check live connection status of one sender |
@@ -218,3 +221,53 @@ Example `202 Accepted` response:
 }
 ```
 
+---
+
+## 8. Media, Voice Notes, Status and Reactions
+
+### Upload files of up to 50 MB
+
+Some hosts limit the size of requests (about 4.5 MB on Vercel), so larger files go straight to storage:
+
+1. Send `file_name`, `mime_type` and `file_size` (in bytes) as JSON to `POST /api/v1/media/upload-url`.
+2. Upload the file using the `upload` object you get back, within an hour:
+   - **`provider: "supabase"`:** send the file as the body of a `PUT` request to `url`, with the given `headers`. Then call `GET /api/v1/media?path=...` with `path` to get the `media_url`.
+   - **`provider: "cloudinary"`:** send a multipart `POST` to `url` with everything in `fields`, plus the file in a field named `file`. The `secure_url` in the response is the `media_url`.
+3. Send the message with that `media_url`.
+
+Your Supabase or Cloudinary plan may have a lower limit.
+
+### Voice notes
+
+Send `"type": "audio"` with `"voice": true`. The file must be Ogg Opus; any other audio is sent as a normal audio file. You can convert a file with `ffmpeg -i input.mp3 -c:a libopus -ac 1 voice.ogg`. If you upload it with `POST /api/v1/media`, also set the form field `voice` to `true`.
+
+### Delivery status
+
+Sent messages move from `sent` to `delivered` to `read`, and never backwards. The `message.delivered` and `message.read` webhooks contain `message_id`, `sender_id`, `to` and `external_message_id`.
+
+- `read` only appears if the recipient has read receipts turned on, and may arrive without `delivered` before it.
+- In groups, a message counts as delivered or read once at least one member has received or read it.
+- `message.failed` is also sent if WhatsApp rejects a message after it was sent.
+
+### Reactions
+
+Messages from the API include a `reactions` list. When someone reacts, or removes a reaction, subscribed webhooks receive `message.reaction`:
+
+```json
+{
+  "event": "message.reaction",
+  "data": {
+    "message_id": "7a91c4e2-3d11-4f8a-9b22-112233445566",
+    "sender_id": "9f8c2a10-4b3e-4e1a-9a11-112233445566",
+    "emoji": "👍",
+    "removed": false,
+    "from": "+12025550123",
+    "lid": null,
+    "name": "Ada",
+    "chat_id": "12025550123@s.whatsapp.net",
+    "is_group": false
+  }
+}
+```
+
+When a reaction is removed, `emoji` is `null` and `removed` is `true`. Webhooks created before this feature need `message.reaction` turned on under **Webhooks > Change events**.

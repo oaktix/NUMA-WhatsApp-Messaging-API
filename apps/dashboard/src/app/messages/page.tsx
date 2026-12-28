@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Check,
   CheckCheck,
+  Clock,
   Code2,
   Image,
   MessageSquare,
@@ -24,12 +26,15 @@ import {
 } from 'lucide-react';
 import { DashboardShell } from '@/components/DashboardShell';
 import { ClayIcon } from '@/components/ClayIcon';
+import { MessageReactions } from '@/components/MessageReactions';
 import { EmptyState, ErrorState, SkeletonTable } from '@/components/States';
 import {
   createSupabaseBrowserClient,
   getAdminAccessToken,
   isSupabaseConfigured,
 } from '@/lib/supabase-browser';
+import type { MessageReaction } from '@/lib/reactions';
+import { uploadMedia } from '@/lib/upload-media';
 
 interface MessageRow {
   id: string;
@@ -39,6 +44,7 @@ interface MessageRow {
   status: string;
   error_message?: string | null;
   external_message_id?: string | null;
+  reactions?: MessageReaction[];
   content: {
     text?: string;
     chatName?: string;
@@ -109,13 +115,9 @@ function formatDayLabel(iso: string): string {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
+/** Voice notes must be Ogg Opus, so the option is only offered for Ogg files. */
+function canBeVoiceNote(file: File): boolean {
+  return /\.(ogg|oga|opus)$/i.test(file.name);
 }
 
 export default function MessagesPage() {
@@ -140,6 +142,7 @@ export default function MessagesPage() {
   const threadEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachFile, setAttachFile] = useState<File | null>(null);
+  const [asVoice, setAsVoice] = useState(false);
   const [attachType, setAttachType] = useState<'image' | 'video' | 'audio' | 'document' | 'sticker' | null>(null);
 
   useEffect(() => {
@@ -195,16 +198,13 @@ export default function MessagesPage() {
           const connected = sJson.senders.find((s) => s.connection_status === 'connected');
           return connected?.id ?? sJson.senders[0]?.id ?? '';
         });
-        setSelectedSenderId((prev) =>
-          prev ? prev : sJson.senders.find((s) => s.connection_status === 'connected')?.id ?? sJson.senders[0]?.id ?? '',
-        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load chats.');
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [selectedSenderId]);
 
   useEffect(() => {
     void load(false);
@@ -250,6 +250,7 @@ export default function MessagesPage() {
     });
 
     for (const m of chronological) {
+      if (selectedSenderId && m.sender_id !== selectedSenderId) continue;
       if (m.recipient.includes('@newsletter') || m.recipient.includes('@broadcast')) {
         continue;
       }
@@ -287,7 +288,7 @@ export default function MessagesPage() {
         new Date(a.lastMessage.created_at).getTime()
       );
     });
-  }, [messages, pinnedKeys]);
+  }, [messages, pinnedKeys, selectedSenderId]);
 
   const filteredThreads = useMemo(() => {
     return threads.filter((t) => {
@@ -317,7 +318,7 @@ export default function MessagesPage() {
     senderId: string,
     to: string,
     text: string,
-    media?: { type: 'image' | 'video' | 'audio' | 'document' | 'sticker'; url: string; mimeType?: string; fileName?: string; caption?: string },
+    media?: { type: 'image' | 'video' | 'audio' | 'document' | 'sticker'; url: string; mimeType?: string; fileName?: string; caption?: string; voice?: boolean },
   ) {
     const token = await getAdminAccessToken();
     if (!token) return;
@@ -364,6 +365,7 @@ export default function MessagesPage() {
             mediaUrl: media.url,
             mimeType: media.mimeType,
             fileName: media.fileName,
+            voice: media.voice,
           }),
         }),
       });
@@ -403,6 +405,26 @@ export default function MessagesPage() {
     }
   }
 
+  async function reactTo(messageId: string, emoji: string | null): Promise<string | null> {
+    try {
+      const token = await getAdminAccessToken();
+      if (!token) return 'Please sign in again.';
+      const res = await fetch(`/api/admin/messages/${messageId}/reaction`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ emoji }),
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => null)) as { error?: string } | null;
+        return json?.error ?? 'Failed to send the reaction.';
+      }
+      await load(true);
+      return null;
+    } catch {
+      return 'Failed to send the reaction.';
+    }
+  }
+
   async function handleReplySubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!activeThread) return;
@@ -410,8 +432,6 @@ export default function MessagesPage() {
     if (!text && !attachFile) return;
 
     let mediaUrl = '';
-    let mimeType = '';
-    let fileName = '';
     if (attachFile) {
       const token = await getAdminAccessToken();
       if (!token) {
@@ -420,27 +440,7 @@ export default function MessagesPage() {
       }
       setSending(true);
       try {
-        const form = new FormData();
-        form.append('file', attachFile);
-        const upRes = await fetch('/api/admin/media', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-          body: form,
-        });
-        const upJson = (await upRes.json()) as {
-          url?: string;
-          mime_type?: string;
-          file_name?: string;
-          error?: string;
-        };
-        if (!upRes.ok || !upJson.url) {
-          setError(upJson.error ?? 'Failed to upload attachment.');
-          setSending(false);
-          return;
-        }
-        mediaUrl = upJson.url;
-        mimeType = upJson.mime_type || attachFile.type;
-        fileName = upJson.file_name || attachFile.name;
+        mediaUrl = await uploadMedia(attachFile, token);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to upload attachment.');
         setSending(false);
@@ -452,15 +452,17 @@ export default function MessagesPage() {
       ? {
           type: attachType!,
           url: mediaUrl,
-          mimeType: mimeType || undefined,
-          fileName: fileName || undefined,
+          mimeType: attachFile.type || undefined,
+          fileName: attachFile.name,
           caption: text || undefined,
+          voice: attachType === 'audio' && asVoice,
         }
       : undefined;
 
     setReplyText('');
     setAttachFile(null);
     setAttachType(null);
+    setAsVoice(false);
     await sendToChat(activeThread.senderId, activeThread.chatId, text, media);
   }
 
@@ -517,9 +519,10 @@ export default function MessagesPage() {
             value={selectedSenderId}
             onChange={(e) => {
               setSelectedSenderId(e.target.value);
-              void load(false);
+              setActiveKey(null);
             }}
           >
+            <option value="">All numbers</option>
             {senders.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.connection_status})
@@ -957,6 +960,10 @@ export default function MessagesPage() {
                               {isOut && (
                                 m.status === 'delivered' || m.status === 'read' ? (
                                   <CheckCheck size={13} color={m.status === 'read' ? 'var(--accent-blue)' : 'var(--accent-green)'} />
+                                ) : m.status === 'failed' ? (
+                                  <AlertCircle size={13} color="var(--accent-red)" aria-label="Failed" />
+                                ) : m.status === 'queued' || m.status === 'processing' ? (
+                                  <Clock size={12} color="var(--mute)" aria-label="Sending" />
                                 ) : (
                                   <Check size={13} color="var(--mute)" />
                                 )
@@ -964,6 +971,12 @@ export default function MessagesPage() {
                             </div>
                           </div>
                         </div>
+                        <MessageReactions
+                          reactions={m.reactions ?? []}
+                          align={isOut ? 'flex-end' : 'flex-start'}
+                          canReact={Boolean(m.external_message_id) && m.status !== 'failed'}
+                          onReact={(emoji) => reactTo(m.id, emoji)}
+                        />
                       </div>
                     );
                   })}
@@ -1008,9 +1021,11 @@ export default function MessagesPage() {
                         const file = e.target.files?.[0];
                         if (!file) return;
                         setAttachFile(file);
+                        setAsVoice(canBeVoiceNote(file));
+                        e.target.value = '';
                         if (file.type.startsWith('image/')) setAttachType('image');
                         else if (file.type.startsWith('video/')) setAttachType('video');
-                        else if (file.type.startsWith('audio/')) setAttachType('audio');
+                        else if (file.type.startsWith('audio/') || canBeVoiceNote(file)) setAttachType('audio');
                         else setAttachType('document');
                       }}
                     />
@@ -1041,6 +1056,16 @@ export default function MessagesPage() {
                       <span style={{ fontSize: 12, color: 'var(--ink)', maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {attachFile.name}
                       </span>
+                      {attachType === 'audio' && canBeVoiceNote(attachFile) && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap' }}>
+                          <input
+                            type="checkbox"
+                            checked={asVoice}
+                            onChange={(e) => setAsVoice(e.target.checked)}
+                          />
+                          Voice note
+                        </label>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {

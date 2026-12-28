@@ -29,6 +29,7 @@ export type WebhookEventType =
   | 'message.read'
   | 'message.failed'
   | 'message.received'
+  | 'message.reaction'
   | 'sender.connected'
   | 'sender.disconnected';
 

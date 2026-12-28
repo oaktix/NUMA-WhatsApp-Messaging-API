@@ -59,28 +59,34 @@ export async function GET(request: Request) {
   }
 }
 
-/** Moves a webhook endpoint to another application. */
+/** Moves a webhook endpoint to another application, or changes its events. */
 export async function PATCH(request: Request) {
   try {
     await requireAdminUser(request);
-    const body = (await request.json()) as { id?: string; application_id?: unknown };
-    const appId = createWebhookEndpointSchema.shape.application_id.safeParse(body.application_id);
-    if (!body.id || !appId.success) {
-      return NextResponse.json({ error: 'id and application_id are required' }, { status: 400 });
+    const body = (await request.json()) as { id?: string };
+    const changes = createWebhookEndpointSchema
+      .pick({ application_id: true, subscribed_events: true })
+      .partial()
+      .safeParse(body);
+    if (!body.id || !changes.success || Object.keys(changes.data).length === 0) {
+      return NextResponse.json(
+        { error: 'id and a valid application_id or subscribed_events are required' },
+        { status: 400 },
+      );
     }
 
     if (isLocalDemoMode()) {
       const { getDemoStore } = await import('@/lib/local-demo-store');
       const endpoint = getDemoStore().endpoints.find((ep) => ep.id === body.id);
       if (!endpoint) return NextResponse.json({ error: 'Endpoint not found' }, { status: 404 });
-      endpoint.application_id = appId.data;
+      Object.assign(endpoint, changes.data);
       return NextResponse.json({ endpoint });
     }
 
     const db = createSupabaseAdminClient();
     const { data: endpoint, error } = await db
       .from('webhook_endpoints')
-      .update({ application_id: appId.data })
+      .update(changes.data)
       .eq('id', body.id)
       .select('id, application_id, url, subscribed_events, enabled, created_at')
       .maybeSingle();

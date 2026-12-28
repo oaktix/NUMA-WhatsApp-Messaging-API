@@ -3,6 +3,7 @@ import { createSupabaseAdminClient } from '@numa/database';
 import { NumaApiError } from '@numa/shared';
 import { apiErrorResponse, authenticateApiKey } from '@/lib/api-auth';
 import { readableMessagesFilter } from '@/lib/message-access';
+import { withReactionList } from '@/lib/reactions';
 
 export async function GET(
   request: Request,
@@ -15,7 +16,7 @@ export async function GET(
 
     const { data, error } = await db
       .from('messages')
-      .select('id, sender_id, recipient, direction, message_type, content, status, external_message_id, error_code, error_message, created_at, updated_at')
+      .select('id, sender_id, recipient, direction, message_type, content, status, external_message_id, error_code, error_message, reactions, created_at, updated_at')
       .eq('id', id)
       .or(readableMessagesFilter(auth))
       .maybeSingle();
@@ -25,7 +26,7 @@ export async function GET(
       throw new NumaApiError('invalid_payload', 404, 'Message not found.');
     }
 
-    return NextResponse.json({ success: true, message: data });
+    return NextResponse.json({ success: true, message: withReactionList(data) });
   } catch (err) {
     return apiErrorResponse(err);
   }

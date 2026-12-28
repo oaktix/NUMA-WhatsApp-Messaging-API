@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isCloudinaryConfigured, uploadToCloudinary } from '@numa/database';
+import {
+  ensureMediaBucket,
+  isCloudinaryConfigured,
+  MEDIA_BUCKET,
+  uploadToCloudinary,
+} from '@numa/database';
 import type { WhatsAppProvider } from '@numa/transport';
 import { dispatchWebhookEvent } from './webhook-fanout.js';
-
-const MEDIA_BUCKET = 'numa-media';
 
 function extFromMime(mimeType: string): string {
   const base = mimeType.split(';')[0].trim().toLowerCase();
@@ -23,24 +26,10 @@ function extFromMime(mimeType: string): string {
 }
 
 export class EventListener {
-  private bucketReady = false;
-
   constructor(
     private readonly db: SupabaseClient,
     private readonly provider: WhatsAppProvider,
   ) {}
-
-  private async ensureMediaBucket(): Promise<void> {
-    if (this.bucketReady) return;
-    const { data } = await this.db.storage.getBucket(MEDIA_BUCKET);
-    if (!data) {
-      await this.db.storage.createBucket(MEDIA_BUCKET, {
-        public: false,
-        fileSizeLimit: 26214400, // 25 MB
-      });
-    }
-    this.bucketReady = true;
-  }
 
   register(): void {
     this.provider.onConnectionUpdate(async (ev) => {
@@ -116,7 +105,7 @@ export class EventListener {
               fileSize: msg.media.fileSize ?? uploaded.bytes,
             };
           } else {
-            await this.ensureMediaBucket();
+            await ensureMediaBucket(this.db);
             const ext = extFromMime(msg.media.mimeType);
             const storagePath = `inbound/${msg.senderId}/${randomUUID()}.${ext}`;
             const { error: uploadErr } = await this.db.storage
@@ -165,6 +154,7 @@ export class EventListener {
             phoneNumber: msg.phoneNumber ?? null,
             lid: msg.lid ?? null,
             participantName: msg.participantName ?? null,
+            ...(msg.participantJid ? { participantJid: msg.participantJid } : {}),
             ...(mediaMeta ? { media: mediaMeta } : {}),
           },
           status,

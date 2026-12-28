@@ -3,6 +3,7 @@ import { createSupabaseAdminClient } from '@numa/database';
 import { extractErrorMessage, requireAdminUser } from '@/lib/admin-auth';
 import { wakeWorkerBestEffort } from '@/lib/api-auth';
 import { isLocalDemoMode } from '@/lib/demo-mode';
+import { withReactionList } from '@/lib/reactions';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const E164_REGEX = /^\+?[1-9]\d{6,14}$/;
@@ -12,20 +13,27 @@ const ALLOWED_TYPES = new Set(['text', 'image', 'video', 'audio', 'document']);
 export async function GET(request: Request) {
   try {
     await requireAdminUser(request);
+    const senderId = new URL(request.url).searchParams.get('sender_id');
+    if (senderId && !UUID_REGEX.test(senderId)) {
+      return NextResponse.json({ error: 'sender_id must be a valid UUID' }, { status: 400 });
+    }
 
     if (isLocalDemoMode()) {
       const { getDemoStore } = await import('@/lib/local-demo-store');
-      return NextResponse.json({ messages: getDemoStore().messages });
+      const messages = getDemoStore().messages.filter((m) => !senderId || m.sender_id === senderId);
+      return NextResponse.json({ messages });
     }
 
     const db = createSupabaseAdminClient();
-    const { data, error } = await db
+    let query = db
       .from('messages')
       .select(
-        'id, sender_id, recipient, direction, message_type, status, error_code, error_message, external_message_id, content, created_at',
+        'id, sender_id, recipient, direction, message_type, status, error_code, error_message, external_message_id, content, reactions, created_at',
       )
       .order('created_at', { ascending: false })
       .limit(500);
+    if (senderId) query = query.eq('sender_id', senderId);
+    const { data, error } = await query;
     if (error) throw error;
 
     // Strictly return only 1:1 chats and groups (filter out any legacy @newsletter or status@broadcast rows)
@@ -34,7 +42,7 @@ export async function GET(request: Request) {
       return !r.includes('@newsletter') && !r.includes('@broadcast');
     });
 
-    return NextResponse.json({ messages: filtered });
+    return NextResponse.json({ messages: filtered.map(withReactionList) });
   } catch (err) {
     const msg = extractErrorMessage(err);
     return NextResponse.json({ error: msg }, { status: msg === 'Unauthorized' ? 401 : 500 });
@@ -57,6 +65,7 @@ export async function POST(request: Request) {
       file_name?: unknown;
       fileName?: unknown;
       caption?: unknown;
+      voice?: unknown;
     };
 
     const senderId = typeof body.sender_id === 'string' ? body.sender_id.trim() : '';
@@ -107,6 +116,7 @@ export async function POST(request: Request) {
             media_url: mediaUrl,
             mime_type: mimeType ?? null,
             file_name: fileName ?? null,
+            ...(msgType === 'audio' && body.voice === true ? { voice: true } : {}),
             media: {
               type: msgType,
               url: mediaUrl,

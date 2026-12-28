@@ -9,7 +9,8 @@ If Numa is useful to you, please star the repo. It helps other people find it.
 
 ## What you get
 
-- **REST API** for text, images, video, audio and documents
+- **REST API** for text, images, video, audio, voice notes, documents and reactions
+- **Delivery status** that shows when messages are delivered and read
 - **Several numbers** on one server, with API keys limited to the numbers you choose
 - **Signed webhooks** for replies and message status
 - **Dashboard** for linking numbers, chatting, API keys and webhooks
@@ -57,7 +58,9 @@ Then run `pnpm dev:dashboard`, open <http://localhost:3000/login> and use the lo
 ### 1. Create the database
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. Open **SQL Editor**, paste in all of [`supabase/migrations/20261228000000_initial_schema.sql`](supabase/migrations/20261228000000_initial_schema.sql) and run it once.
+2. Open **SQL Editor** and run each file in [`supabase/migrations`](supabase/migrations) once, in order of file name:
+   1. `20261228000000_initial_schema.sql`
+   2. `20261229000000_reactions_and_receipts.sql`
 3. In the **Authentication** settings, turn off new user sign-ups.
 
 ### 2. Create the first admin
@@ -133,7 +136,10 @@ Replace `https://your-domain.example` with your dashboard's address, or `http://
 | `POST` | `/api/v1/messages` | Send a message |
 | `GET` | `/api/v1/messages` | List messages your app sent, and replies |
 | `GET` | `/api/v1/messages/:id` | Check one message |
-| `POST` | `/api/v1/media` | Upload a file to send |
+| `POST` | `/api/v1/messages/:id/reaction` | React with an emoji |
+| `DELETE` | `/api/v1/messages/:id/reaction` | Remove your reaction |
+| `POST` | `/api/v1/media/upload-url` | Upload a file of up to 50 MB |
+| `POST` | `/api/v1/media` | Upload a small file |
 | `GET` | `/api/v1/media?path=...` | Get a new link to a stored file |
 | `GET` | `/api/v1/senders` | List the numbers your key can use |
 | `GET` | `/api/v1/senders/:id` | Check one number |

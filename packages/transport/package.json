@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test tests/transport.test.ts"
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@numa/database": "workspace:*",

@@ -55,6 +55,24 @@ describe('@numa/mcp client', () => {
     ]);
   });
 
+  it('adds and removes reactions', async () => {
+    const calls: string[] = [];
+    const client = new NumaMcpClient({
+      baseUrl: 'http://localhost:3000',
+      apiKey: 'k',
+      fetchFn: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push(`${init?.method} ${new URL(String(input)).pathname} ${init?.body ?? ''}`);
+        return new Response('{}');
+      }) as typeof fetch,
+    });
+    await client.react('m-1', '👍');
+    await client.react('m-1');
+    assert.deepEqual(calls, [
+      'POST /api/v1/messages/m-1/reaction {"emoji":"👍"}',
+      'DELETE /api/v1/messages/m-1/reaction ',
+    ]);
+  });
+
   it('throws clear error when NUMA_API_KEY is missing on authenticated calls', async () => {
     const client = new NumaMcpClient({ baseUrl: 'http://localhost:3000', apiKey: '' });
     await assert.rejects(() => client.listSenders(), /NUMA_API_KEY is required/);

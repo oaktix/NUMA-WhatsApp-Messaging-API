@@ -66,12 +66,16 @@ server.tool(
     media_url: z.string().url().optional().describe('Public/signed URL of media (required for media types)'),
     caption: z.string().max(1024).optional().describe('Optional caption for image/video/document'),
     file_name: z.string().max(255).optional().describe('Optional file name for document'),
+    voice: z
+      .boolean()
+      .optional()
+      .describe('For type="audio": send as a voice note. The file must be Ogg Opus'),
     idempotency_key: z
       .string()
       .optional()
       .describe('Optional unique key to prevent duplicate sends on retry'),
   },
-  async ({ sender_id, to, type, text, media_url, caption, file_name, idempotency_key }) =>
+  async ({ sender_id, to, type, text, media_url, caption, file_name, voice, idempotency_key }) =>
     okJson(
       await client.sendMessage({
         sender_id,
@@ -81,6 +85,7 @@ server.tool(
         media_url,
         caption,
         file_name,
+        voice,
         idempotency_key,
       }),
     ),
@@ -109,6 +114,16 @@ server.tool(
     message_id: z.string().uuid().describe('UUID of the message'),
   },
   async ({ message_id }) => okJson(await client.getMessage(message_id)),
+);
+
+server.tool(
+  'numa_react_to_message',
+  'React to a sent or received WhatsApp message with an emoji, or remove your reaction.',
+  {
+    message_id: z.string().uuid().describe('UUID of the message'),
+    emoji: z.string().optional().describe('A single emoji. Leave out to remove your reaction'),
+  },
+  async ({ message_id, emoji }) => okJson(await client.react(message_id, emoji)),
 );
 
 async function main() {

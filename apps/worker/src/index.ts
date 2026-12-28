@@ -3,6 +3,7 @@ import { BaileysProvider, SupabaseAuthStore } from '@numa/transport';
 import { EventListener } from './modules/event-listener.js';
 import { HealthMonitor } from './modules/health-monitor.js';
 import { MessageProcessor } from './modules/message-processor.js';
+import { MessageUpdates } from './modules/message-updates.js';
 import { ConnectionManager, SessionManager } from './modules/session-manager.js';
 import { WebhookDispatcher } from './modules/webhook-dispatcher.js';
 import { createWorkerServer } from './server.js';
@@ -44,9 +45,11 @@ async function main(): Promise<void> {
   const messageProcessor = new MessageProcessor(db, provider);
   const webhookDispatcher = new WebhookDispatcher(db, masterKey);
   const eventListener = new EventListener(db, provider);
+  const messageUpdates = new MessageUpdates(db, provider);
   const healthMonitor = new HealthMonitor(workerId, sessionManager, connectionManager);
 
   eventListener.register();
+  messageUpdates.register();
 
   const minPollMs = Number(process.env.QUEUE_POLL_MIN_MS ?? 1000);
   const maxPollMs = Number(process.env.QUEUE_POLL_MAX_MS ?? 10_000);
@@ -64,6 +67,7 @@ async function main(): Promise<void> {
     internalSecret,
     healthMonitor,
     sessionManager,
+    messageUpdates,
     onWake: triggerWake,
   });
 

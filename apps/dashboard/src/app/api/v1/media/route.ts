@@ -2,14 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import {
   createSupabaseAdminClient,
+  ensureMediaBucket,
   isCloudinaryConfigured,
+  MEDIA_BUCKET,
+  safeExtension,
   uploadToCloudinary,
 } from '@numa/database';
 import { NumaApiError } from '@numa/shared';
 import { apiErrorResponse, authenticateApiKey } from '@/lib/api-auth';
 import { canAccessMediaPath } from '@/lib/media-access';
-
-const MEDIA_BUCKET = 'numa-media';
 
 export async function POST(request: Request) {
   try {
@@ -29,6 +30,7 @@ export async function POST(request: Request) {
         mimeType,
         fileName: file.name,
         folder: `numa-media/outbound/${auth.applicationId}`,
+        keepAudioFormat: form.get('voice') === 'true',
       });
       return NextResponse.json(
         {
@@ -45,13 +47,9 @@ export async function POST(request: Request) {
     }
 
     const db = createSupabaseAdminClient();
-    const { data: bucket } = await db.storage.getBucket(MEDIA_BUCKET);
-    if (!bucket) {
-      await db.storage.createBucket(MEDIA_BUCKET, { public: false, fileSizeLimit: 26214400 });
-    }
+    await ensureMediaBucket(db);
 
-    const ext = file.name.includes('.') ? file.name.split('.').pop() : 'bin';
-    const path = `outbound/${auth.applicationId}/${randomUUID()}.${ext}`;
+    const path = `outbound/${auth.applicationId}/${randomUUID()}.${safeExtension(file.name)}`;
 
     const { error: uploadErr } = await db.storage
       .from(MEDIA_BUCKET)

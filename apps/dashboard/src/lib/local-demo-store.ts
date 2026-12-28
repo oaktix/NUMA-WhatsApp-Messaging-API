@@ -21,6 +21,7 @@ export interface DemoMessage {
   status: string;
   content: { text?: string; chatName?: string; phoneNumber?: string; participantName?: string };
   external_message_id?: string | null;
+  reactions?: Array<{ emoji: string; from_me: boolean }>;
   created_at: string;
 }
 

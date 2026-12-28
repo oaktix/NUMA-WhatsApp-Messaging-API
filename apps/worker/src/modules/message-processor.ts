@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { deleteQueueMessage, readQueue, safeRequest } from '@numa/database';
+import { deleteQueueMessage, MAX_MEDIA_BYTES, readQueue, safeRequest } from '@numa/database';
 import type { WhatsAppProvider } from '@numa/transport';
 import { dispatchWebhookEvent } from './webhook-fanout.js';
 
@@ -9,13 +9,11 @@ interface OutboundQueueJob {
   application_id: string | null;
 }
 
-const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
-
 /** Downloads media here, so the WhatsApp library never opens a URL or file path it is given. */
 async function downloadMedia(url: string): Promise<{ buffer: Buffer; contentType?: string }> {
   const res = await safeRequest(url, {
     maxBytes: MAX_MEDIA_BYTES,
-    timeoutMs: 20_000,
+    timeoutMs: 60_000,
     maxRedirects: 3,
   });
   if (res.status < 200 || res.status >= 300) {
@@ -64,6 +62,7 @@ export class MessageProcessor {
         media_url?: string;
         mime_type?: string;
         file_name?: string;
+        voice?: boolean;
         media?: { url?: string; mimeType?: string; fileName?: string; caption?: string };
       };
 
@@ -81,10 +80,11 @@ export class MessageProcessor {
         result = await this.provider.sendMediaMessage(sender_id, msg.recipient, {
           type: msgType,
           urlOrBuffer: media.buffer,
+          voice: content.voice,
           mimetype:
             content.mime_type ??
             content.media?.mimeType ??
-            (msgType === 'document' ? media.contentType : undefined),
+            (msgType === 'document' || msgType === 'audio' ? media.contentType : undefined),
           caption: content.caption ?? content.media?.caption ?? content.text,
           fileName: content.file_name ?? content.media?.fileName,
         });

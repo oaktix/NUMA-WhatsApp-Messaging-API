@@ -2,7 +2,9 @@ import makeWASocket, {
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  generateMessageIDV2,
   makeCacheableSignalKeyStore,
+  WAMessageStatus,
   type AnyMessageContent,
   type WASocket,
   type WAMessage,
@@ -16,6 +18,10 @@ import type {
   MediaPayload,
   OutboundMessageResult,
   PairingChallenge,
+  ReactionHandler,
+  ReactionTarget,
+  ReceiptHandler,
+  ReceiptStatus,
   WhatsAppProvider,
 } from './types.js';
 
@@ -42,6 +48,22 @@ function toWhatsAppJid(recipient: string): string {
     throw new Error(`Invalid recipient phone number: ${recipient}`);
   }
   return `${digits}@s.whatsapp.net`;
+}
+
+/** WhatsApp only plays voice notes recorded as Ogg Opus. */
+function isOggOpus(media: string | Buffer): boolean {
+  return (
+    Buffer.isBuffer(media) &&
+    media.subarray(0, 4).toString('latin1') === 'OggS' &&
+    media.subarray(0, 512).includes('OpusHead')
+  );
+}
+
+function receiptStatus(status: number | null | undefined): ReceiptStatus | null {
+  if (status === WAMessageStatus.ERROR) return 'failed';
+  if (status === WAMessageStatus.DELIVERY_ACK) return 'delivered';
+  if (status === WAMessageStatus.READ || status === WAMessageStatus.PLAYED) return 'read';
+  return null;
 }
 
 /** Strips the device suffix: `123:4@lid` -> `123@lid`. */
@@ -170,6 +192,10 @@ export class BaileysProvider implements WhatsAppProvider {
   private cachedVersion: { version: [number, number, number]; fetchedAt: number } | null = null;
   private readonly incomingHandlers = new Set<IncomingMessageHandler>();
   private readonly connectionHandlers = new Set<ConnectionUpdateHandler>();
+  private readonly receiptHandlers = new Set<ReceiptHandler>();
+  private readonly reactionHandlers = new Set<ReactionHandler>();
+  /** IDs of messages sent by this process, whose echoes from WhatsApp must not be stored again. */
+  private readonly ownMessageIds = new Set<string>();
   private readonly logger = pino({ level: 'info' });
   private readonly socketFactory: typeof makeWASocket;
 
@@ -183,6 +209,14 @@ export class BaileysProvider implements WhatsAppProvider {
 
   onConnectionUpdate(handler: ConnectionUpdateHandler): void {
     this.connectionHandlers.add(handler);
+  }
+
+  onReceipt(handler: ReceiptHandler): void {
+    this.receiptHandlers.add(handler);
+  }
+
+  onReaction(handler: ReactionHandler): void {
+    this.reactionHandlers.add(handler);
   }
 
   getConnectionStatus(senderId: string): ConnectionStatus {
@@ -259,7 +293,11 @@ export class BaileysProvider implements WhatsAppProvider {
     }
 
     const jid = toWhatsAppJid(to);
-    const sent = await session.socket.sendMessage(jid, { text });
+    const sent = await session.socket.sendMessage(
+      jid,
+      { text },
+      { messageId: this.newMessageId(session.socket) },
+    );
 
     return {
       externalMessageId: sent?.key?.id ?? '',
@@ -303,10 +341,12 @@ export class BaileysProvider implements WhatsAppProvider {
         break;
       }
       case 'audio': {
+        const opus = isOggOpus(media.urlOrBuffer);
+        const mimetype = opus ? 'audio/ogg; codecs=opus' : media.mimetype;
         baileyMessage = {
           audio: mediaUpload,
-          ...(media.mimetype ? { mimetype: media.mimetype } : {}),
-          ptt: false,
+          ...(mimetype ? { mimetype } : {}),
+          ptt: Boolean(media.voice) && opus,
         };
         break;
       }
@@ -324,13 +364,62 @@ export class BaileysProvider implements WhatsAppProvider {
       }
     }
 
-    const sent = await session.socket.sendMessage(jid, baileyMessage);
+    const sent = await session.socket.sendMessage(jid, baileyMessage, {
+      messageId: this.newMessageId(session.socket),
+    });
 
     return {
       externalMessageId: sent?.key?.id ?? '',
       accepted: Boolean(sent?.key?.id),
       timestamp: new Date().toISOString(),
     };
+  }
+
+  async sendReaction(
+    senderId: string,
+    target: ReactionTarget,
+    emoji: string | null,
+  ): Promise<void> {
+    const session = this.sessions.get(senderId);
+    if (!session?.socket || session.status !== 'connected') {
+      throw new Error(`Sender "${senderId}" is not connected.`);
+    }
+    const jid = toWhatsAppJid(target.chatId);
+    await session.socket.sendMessage(jid, {
+      react: {
+        text: emoji ?? '',
+        key: {
+          remoteJid: jid,
+          id: target.externalMessageId,
+          fromMe: target.fromMe,
+          ...(target.participant ? { participant: target.participant } : {}),
+        },
+      },
+    });
+  }
+
+  private newMessageId(socket: WASocket): string {
+    const id = generateMessageIDV2(socket.user?.id);
+    this.ownMessageIds.add(id);
+    if (this.ownMessageIds.size > 1000) {
+      this.ownMessageIds.delete(this.ownMessageIds.values().next().value as string);
+    }
+    return id;
+  }
+
+  private emitReceipt(
+    senderId: string,
+    key: { id?: string | null; fromMe?: boolean | null },
+    status: ReceiptStatus | null,
+    error?: string,
+  ): void {
+    if (!status || !key.id || !key.fromMe) return;
+    const event = { senderId, externalMessageId: key.id, status, error };
+    for (const handler of this.receiptHandlers) {
+      void Promise.resolve(handler(event)).catch((err) => {
+        this.logger.error({ err, msgId: key.id }, 'Failed to save message receipt');
+      });
+    }
   }
 
   private async startSocket(senderId: string): Promise<void> {
@@ -481,6 +570,64 @@ export class BaileysProvider implements WhatsAppProvider {
         }
       });
 
+      // Direct chats report receipts here, and so do messages WhatsApp rejects
+      sock.ev.on('messages.update', (updates) => {
+        for (const { key, update } of updates) {
+          const reason = update.messageStubParameters?.filter(Boolean).join(' ');
+          this.emitReceipt(
+            senderId,
+            key,
+            receiptStatus(update.status),
+            reason ? `WhatsApp rejected this message (${reason}).` : undefined,
+          );
+        }
+      });
+
+      // Groups report one receipt per member. Our own other devices are not recipients.
+      sock.ev.on('message-receipt.update', (updates) => {
+        const own = [sock.user?.id, sock.user?.lid].filter(Boolean).map((j) => normalizeJid(j!));
+        for (const { key, receipt } of updates) {
+          if (!key.remoteJid?.endsWith('@g.us')) continue;
+          if (receipt.userJid && own.includes(normalizeJid(receipt.userJid))) continue;
+          const status = receipt.readTimestamp ? 'read' : receipt.receiptTimestamp ? 'delivered' : null;
+          this.emitReceipt(senderId, key, status);
+        }
+      });
+
+      sock.ev.on('messages.reaction', async (items) => {
+        for (const { key, reaction } of items) {
+          try {
+            const reactionKey = reaction.key;
+            if (!key.id || !reactionKey) continue;
+            const fromMe = Boolean(reactionKey.fromMe);
+            const isGroup = Boolean(reactionKey.remoteJid?.endsWith('@g.us'));
+            const { phoneNumber, lid } = fromMe
+              ? {}
+              : await this.resolveIdentity(sock, { key: reactionKey } as WAMessage, isGroup);
+            const nameIds = [reactionKey.participant, lid, phoneNumber && toWhatsAppJid(phoneNumber)];
+            const event = {
+              senderId,
+              externalMessageId: key.id,
+              emoji: reaction.text || null,
+              fromMe,
+              reactor: fromMe
+                ? 'me'
+                : isGroup
+                  ? (lid ?? phoneNumber ?? reactionKey.participant ?? 'unknown')
+                  : 'contact',
+              phoneNumber,
+              lid,
+              name: fromMe
+                ? undefined
+                : nameIds.map((id) => (id ? this.contactNameCache.get(id) : undefined)).find(Boolean),
+            };
+            for (const handler of this.reactionHandlers) await handler(event);
+          } catch (err) {
+            this.logger.error({ err, msgId: key.id }, 'Failed to process reaction');
+          }
+        }
+      });
+
       sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (type !== 'notify' && type !== 'append') return;
         const tenMinutesAgoMs = Date.now() - 10 * 60 * 1000;
@@ -489,6 +636,14 @@ export class BaileysProvider implements WhatsAppProvider {
           try {
             const fromMe = Boolean(msg.key.fromMe);
             const remoteJid = msg.key.remoteJid ?? '';
+
+            // A receipt that arrived together with the message is merged into it. Report it only
+            // once the message is stored; for messages sent from here, that happens elsewhere.
+            const early = receiptStatus(msg.status || undefined);
+            if (fromMe && this.ownMessageIds.has(msg.key.id ?? '')) {
+              this.emitReceipt(senderId, msg.key, early);
+              continue;
+            }
 
             const isGroup = remoteJid.endsWith('@g.us');
             const isDirect =
@@ -583,6 +738,7 @@ export class BaileysProvider implements WhatsAppProvider {
               isGroup,
               phoneNumber,
               lid,
+              participantJid: (isGroup && !fromMe && msg.key.participant) || undefined,
               chatName,
               participantName,
               messageType,
@@ -594,6 +750,7 @@ export class BaileysProvider implements WhatsAppProvider {
             for (const handler of this.incomingHandlers) {
               await handler(event);
             }
+            this.emitReceipt(senderId, msg.key, early);
           } catch (err) {
             this.logger.error(
               { err, msgId: msg.key.id, remoteJid: msg.key.remoteJid },

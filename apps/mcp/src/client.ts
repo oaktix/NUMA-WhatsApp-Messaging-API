@@ -16,7 +16,7 @@ export class NumaMcpClient {
   }
 
   private async request<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'DELETE',
     path: string,
     body?: Record<string, unknown>,
     requiresAuth = true,
@@ -68,6 +68,7 @@ export class NumaMcpClient {
     media_url?: string;
     caption?: string;
     file_name?: string;
+    voice?: boolean;
     idempotency_key?: string;
     metadata?: Record<string, unknown>;
   }) {
@@ -80,6 +81,7 @@ export class NumaMcpClient {
       ...(params.media_url ? { media_url: params.media_url } : {}),
       ...(params.caption ? { caption: params.caption } : {}),
       ...(params.file_name ? { file_name: params.file_name } : {}),
+      ...(params.voice ? { voice: true } : {}),
       ...(params.idempotency_key ? { idempotency_key: params.idempotency_key } : {}),
       ...(params.metadata ? { metadata: params.metadata } : {}),
     });
@@ -101,5 +103,12 @@ export class NumaMcpClient {
       'GET',
       `/api/v1/messages/${encodeURIComponent(messageId)}`,
     );
+  }
+
+  react(messageId: string, emoji?: string) {
+    const path = `/api/v1/messages/${encodeURIComponent(messageId)}/reaction`;
+    return emoji
+      ? this.request<Record<string, unknown>>('POST', path, { emoji })
+      : this.request<Record<string, unknown>>('DELETE', path);
   }
 }
